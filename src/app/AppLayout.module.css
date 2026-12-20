@@ -8,22 +8,6 @@
   padding-top: calc(var(--app-shell-header-offset, 0px) + 8px);
 }
 
-.hero {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 8px;
-}
-
-.title {
-  max-width: 860px;
-  letter-spacing: -0.02em;
-  color: #1f2a2e;
-}
-
-@media (max-width: 48em) {
-  .title {
-    font-size: 2rem;
-    line-height: 1.2;
-  }
+.brandText {
+  min-width: 0;
 }
