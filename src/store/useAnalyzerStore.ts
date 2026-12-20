@@ -81,6 +81,7 @@ export type AnalyzerStore = FlowState & {
   startPdfImport(file: File): Promise<void>;
   loadSampleReport(): Promise<void>;
   cancelPdfImport(): void;
+  clearImportError(): void;
   confirmReviewedMarkers(markers: ConfirmedMarker[]): Promise<void>;
   loadHistory(): Promise<void>;
   openSavedAnalysis(id: string): Promise<void>;

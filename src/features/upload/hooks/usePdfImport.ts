@@ -23,6 +23,7 @@ export function usePdfImport() {
     startPdfImport,
     loadSampleReport,
     cancelPdfImport,
+    clearImportError,
   } = useAnalyzerStore();
 
   const [file, setFile] = useState<File | null>(null);
@@ -69,6 +70,7 @@ export function usePdfImport() {
 
   const handleClearError = () => {
     setError(null);
+    clearImportError();
   };
 
   const handleLoadSample = async () => {
