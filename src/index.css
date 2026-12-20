@@ -1,0 +1,33 @@
+:root {
+  color-scheme: light;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(15, 118, 110, 0.08), transparent 60%),
+    radial-gradient(900px 400px at 100% 0%, rgba(51, 65, 85, 0.06), transparent 55%),
+    #f6f8f8;
+  color: #1f2a2e;
+}
+
+#root {
+  min-height: 100vh;
+}
