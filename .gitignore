@@ -25,3 +25,6 @@ dist-ssr
 
 # TypeScript build info
 *.tsbuildinfo
+
+# SDD agent memory (agent-internal state, not committed)
+.sdd-memory.json
