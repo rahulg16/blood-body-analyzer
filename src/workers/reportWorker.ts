@@ -13,11 +13,17 @@
  * - Stale responses ignored via requestId comparison.
  */
 
+<<<<<<< Updated upstream
 import type {
   ReportWorkerRequest,
   ReportWorkerResponse,
 } from '../workers/workerTypes';
 import type { Profile } from '../types/profile';
+=======
+import type { ReportWorkerResponse } from '../workerTypes';
+import { analyzeReport } from '../../domain/analysis/analyzeReport';
+import type { Profile } from '../../types/profile';
+>>>>>>> Stashed changes
 
 // Initialise pdfjs-dist once on first message.
 // We set PDFJS.workerSrc to the pdfjs-dist worker script located in node_modules.
