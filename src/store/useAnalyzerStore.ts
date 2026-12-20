@@ -3,6 +3,11 @@ import type { Profile } from '../types/profile';
 import type { ParsedReport, ConfirmedMarker } from '../types/report';
 import type { AnalysisResult, SavedAnalysis } from '../types/analysis';
 import type { BodyPartId } from '../types/body';
+import {
+  createReportWorkerClient,
+  type ReportWorkerClient,
+} from '../services/workerClient';
+import type { ReportWorkerRequest, ReportWorkerResponse } from '../workers/workerTypes';
 
 export type AppStep = 'profile' | 'upload' | 'review' | 'results';
 
@@ -25,6 +30,25 @@ export const BODY_PART_NAV_ORDER: readonly BodyPartId[] = [
   'kidneys',
   'thyroid',
 ];
+
+// Maximum file size for PDF uploads (10 MB).
+const MAX_PDF_SIZE = 10 * 1024 * 1024;
+
+// Lazily created worker + client so parsing stays off the main thread.
+let reportWorker: Worker | null = null;
+let reportClient: ReportWorkerClient | null = null;
+
+function getReportClient(): ReportWorkerClient {
+  if (!reportClient) {
+    const worker = new Worker(
+      new URL('../workers/reportWorker.ts', import.meta.url),
+      { type: 'module' }
+    );
+    reportWorker = worker;
+    reportClient = createReportWorkerClient(worker);
+  }
+  return reportClient;
+}
 
 type FlowState = {
   step: AppStep;
@@ -53,9 +77,10 @@ export type AnalyzerStore = FlowState & {
   setProfile(profile: Profile): void;
   setStep(step: AppStep): void;
 
-  /** Worker-backed actions are declared now and wired in later tasks. */
+  /** Worker-backed actions. */
   startPdfImport(file: File): Promise<void>;
   loadSampleReport(): Promise<void>;
+  cancelPdfImport(): void;
   confirmReviewedMarkers(markers: ConfirmedMarker[]): Promise<void>;
   loadHistory(): Promise<void>;
   openSavedAnalysis(id: string): Promise<void>;
@@ -110,6 +135,60 @@ function cyclePart(current: BodyPartId | null, delta: 1 | -1): BodyPartId {
   return BODY_PART_NAV_ORDER[nextIndex];
 }
 
+/**
+ * Run a single worker request and resolve/reject when a terminal response
+ * arrives for that requestId. Progress messages update store state.
+ */
+function runParseRequest(
+  set: (partial: Partial<FlowState>) => void,
+  client: ReportWorkerClient,
+  input: Omit<ReportWorkerRequest, 'requestId'>,
+  transfer?: Transferable[]
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const requestId = client.send(input, transfer);
+    let settled = false;
+
+    const unsubscribe = client.onRequest(requestId, (message) => {
+      if (settled) return;
+
+      if (message.type === 'PARSE_PROGRESS') {
+        set({
+          parseProgress: {
+            page: message.page,
+            totalPages: message.totalPages,
+            stage: message.stage,
+          },
+        });
+      } else if (message.type === 'PARSE_SUCCESS') {
+        settled = true;
+        unsubscribe();
+        set({
+          parsedReport: message.report,
+          importStatus: 'success',
+          step: 'review',
+          parseProgress: null,
+        });
+        resolve();
+      } else if (message.type === 'PARSE_ERROR') {
+        settled = true;
+        unsubscribe();
+        set({ importStatus: 'error', parseProgress: null });
+        reject(new Error(message.error));
+      }
+    });
+
+    client.onError((info) => {
+      if (info.requestIds.includes(requestId) && !settled) {
+        settled = true;
+        unsubscribe();
+        set({ importStatus: 'error', parseProgress: null });
+        reject(new Error(info.message));
+      }
+    });
+  });
+}
+
 export const useAnalyzerStore = create<AnalyzerStore>((set) => ({
   ...createCleanFlowState(),
   history: [],
@@ -117,12 +196,47 @@ export const useAnalyzerStore = create<AnalyzerStore>((set) => ({
   setProfile: (profile) => set({ profile }),
   setStep: (step) => set({ step }),
 
-  startPdfImport: async (_file) => {
-    warnNotImplemented('startPdfImport');
+  startPdfImport: async (file) => {
+    // ---- Main-thread validation before worker dispatch ----
+    const lowerName = file.name.toLowerCase();
+    if (!lowerName.endsWith('.pdf')) {
+      set({ importStatus: 'error' });
+      return;
+    }
+    if (file.size > MAX_PDF_SIZE) {
+      set({ importStatus: 'error' });
+      return;
+    }
+
+    set({ importStatus: 'parsing', parseProgress: null, parsedReport: null });
+
+    const client = getReportClient();
+    const arrayBuffer = await file.arrayBuffer();
+
+    await runParseRequest(
+      set,
+      client,
+      { type: 'PARSE_PDF', buffer: arrayBuffer, fileName: file.name },
+      [arrayBuffer]
+    );
   },
+
   loadSampleReport: async () => {
-    warnNotImplemented('loadSampleReport');
+    set({ importStatus: 'parsing', parseProgress: null, parsedReport: null });
+
+    const client = getReportClient();
+    await runParseRequest(set, client, { type: 'PARSE_SAMPLE' });
   },
+
+  cancelPdfImport: () => {
+    set({ importStatus: 'idle', parseProgress: null, parsedReport: null });
+    if (reportWorker) {
+      reportWorker.terminate();
+      reportWorker = null;
+      reportClient = null;
+    }
+  },
+
   confirmReviewedMarkers: async (_markers) => {
     warnNotImplemented('confirmReviewedMarkers');
   },

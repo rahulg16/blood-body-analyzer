@@ -6,6 +6,7 @@
  * - Vite module worker (`type="module"`): `new URL('../workers/reportWorker.ts', import.meta.url)`
  * - Receives typed `postMessage` contracts with `requestId` correlation.
  * - All payloads are structured-clone safe; ArrayBuffer transferred from main thread.
+ * - Delegates to pure domain layer: parsePdfText, matchMarkers, buildReport.
  * - Emits: PARSE_PROGRESS, PARSE_SUCCESS, PARSE_ERROR, PARSE_PROGRESS (matching stage)
  *
  * Worker lifecycle notes (handled by main-thread workerClient):
@@ -18,12 +19,21 @@ import type {
   ReportWorkerResponse,
 } from './workerTypes';
 import type { ParsedMarkerCandidate } from '../types/marker';
+import type { ReconstructedLine } from '../../domain/report/parsePdfText';
+import { parsePdfTextPages } from '../../domain/report/parsePdfText';
+import { matchMarkers } from '../../domain/report/matchMarkers';
+import { buildReport } from '../../domain/report/buildReport';
+import { markerDictionary } from '../../domain/markers/markerDictionary';
+import { createSampleParsedReport } from '../../data/sampleReport';
 
 // Initialise pdfjs-dist once on first message.
 // We set PDFJS.workerSrc to the pdfjs-dist worker script located in node_modules.
 // In a Vite module worker, import.meta.url resolves to the worker's own URL,
 // so ../node_modules/ resolves correctly to the project root.
 let pdfjsInitialized = false;
+
+// Tracks the in-flight request so CANCEL_PARSE can target it.
+let currentRequestId: string | null = null;
 
 async function ensurePdfjsInitialized() {
   if (pdfjsInitialized) return;
@@ -38,28 +48,40 @@ async function ensurePdfjsInitialized() {
   ).href;
 }
 
+type TextItem = {
+  str: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+};
+
 /**
  * Handle a PARSE_PDF request: load PDF, extract text, produce ParsedReport.
  * Steps:
  *   1. Defensive validation of buffer and fileName.
- *   2. Extract pages' text via extractPdfText (which initialises pdfjs-dist).
- *   3. Build ParsedMarkerCandidate[] from raw lines (placeholder matching).
- *   4. Post PARSE_PROGRESS during extraction; post final PARSE_SUCCESS / PARSE_ERROR.
+ *   2. Extract pages' text items via pdfjs-dist (preserving position info).
+ *   3. Reconstruct lines position-aware via domain parsePdfTextPages.
+ *   4. Match markers via domain matchMarkers + markerDictionary.
+ *   5. Build ParsedReport via domain buildReport.
+ *   6. Post PARSE_PROGRESS during extraction/matching; post final PARSE_SUCCESS / PARSE_ERROR.
  */
 async function handleParsePdf(
   req: Extract<ReportWorkerRequest, { type: 'PARSE_PDF' }>,
   send: (msg: ReportWorkerResponse) => void,
 ) {
-  const { buffer, fileName } = req;
+  const { buffer, fileName, requestId } = req;
+  currentRequestId = requestId;
 
   // ---- Defensive validation (worker-side; main thread also validates) ----
   if (!buffer || buffer.byteLength === 0) {
     send({
       type: 'PARSE_ERROR',
-      requestId: req.requestId,
+      requestId,
       error: 'Empty PDF buffer.',
       code: 'INVALID_PDF',
     } as ReportWorkerResponse);
+    currentRequestId = null;
     return;
   }
 
@@ -72,10 +94,11 @@ async function handleParsePdf(
   ) {
     send({
       type: 'PARSE_ERROR',
-      requestId: req.requestId,
+      requestId,
       error: `Unsupported file type: ${fileName}. Only PDF files are accepted.`,
       code: 'INVALID_PDF',
     } as ReportWorkerResponse);
+    currentRequestId = null;
     return;
   }
 
@@ -83,48 +106,45 @@ async function handleParsePdf(
   const sendProgress = (page: number, totalPages: number, stage: 'extracting' | 'matching') => {
     send({
       type: 'PARSE_PROGRESS',
-      requestId: req.requestId,
+      requestId,
       page,
       totalPages,
       stage,
     } as ReportWorkerResponse);
   };
 
-  // ---- Initialise pdfjs-dist and extract pages text ----
+  // ---- Initialise pdfjs-dist and extract pages text items ----
   await ensurePdfjsInitialized();
   const pdfjs = await import('pdfjs-dist/build/pdf.mjs');
-  // pdfjs is already initialized; use the globally configured workerSrc.
   const pdf = await pdfjs.PDFJS.getDocument({ data: buffer }).promise;
   const totalPages = pdf.numPages;
 
-  // Extract text from each page and post progress.
-  const pagesText: Array<{ text: string; page?: number }> = [];
+  // Collect raw text items per page (position info retained for domain layer).
+  const pagesText: Array<{ items: TextItem[]; page: number }> = [];
 
   for (let i = 1; i <= totalPages; i++) {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
-
-    // pdfjs-text items: { str, width, height, ... }
-    const strings: string[] = (content.items as Array<{ str: string }>)
-      .map((it) => it.str)
-      .filter((s) => s.trim().length > 0);
-
-    const rawLine = strings.join(' ').trim();
-    pagesText.push({ text: rawLine, page: i });
+    const items = content.items as unknown as TextItem[];
+    pagesText.push({ items, page: i });
 
     sendProgress(i, totalPages, 'extracting');
   }
 
-  // ---- If no extractable text, report success with warnings ----
-  const hasExtractableText = pagesText.some((item) => item.text.trim().length > 0);
+  // ---- Use domain layer for position-aware line reconstruction ----
+  const reconstructedLines = parsePdfTextPages(pagesText);
+  const lineStrings = reconstructedLines.map((line) => line.text);
+
+  // ---- If no extractable text, report success with warnings (manual review path) ----
+  const hasExtractableText = lineStrings.some((t) => t.trim().length > 0);
 
   if (!hasExtractableText) {
     send({
       type: 'PARSE_SUCCESS',
-      requestId: req.requestId,
+      requestId,
       report: {
         markers: [],
-        unparsedLines: pagesText.map((item) => item.text),
+        unparsedLines: [],
         warnings: [
           'No extractable text found in the PDF. The report may be a scanned image. Please review and add markers manually.',
         ],
@@ -136,70 +156,85 @@ async function handleParsePdf(
         },
       },
     } as ReportWorkerResponse);
+    currentRequestId = null;
     return;
   }
 
-  // ---- Build placeholder marker candidates from extracted lines ----
-  // TODO: Detailed marker matching (regex → marker database) is Task 3 (Plan 03).
-  // For now, create minimal markers so the Review UI has rows to display.
-  const markers: ParsedMarkerCandidate[] = pagesText
-    .filter((item) => item.text.length > 0)
-    .map((item, idx) => ({
-      id: `marker-${req.requestId}-${item.page || idx}`,
-      markerId: undefined,
-      name: item.text.split(/\s+/)[0] || 'Unknown marker',
-      rawValue: undefined,
-      value: undefined,
-      unit: undefined,
-      refRange: undefined,
-      rawLine: item.text,
-      page: item.page,
-      confidence: 0.5,
-      reasons: ['auto-extracted; pending review'],
-    }));
+  // ---- Match markers via domain layer ----
+  sendProgress(1, totalPages, 'matching');
+  const matchResults = matchMarkers(lineStrings, markerDictionary);
+
+  // ---- Build report via domain layer ----
+  const report = buildReport({
+    rawLines: lineStrings,
+    matchResults,
+    source: 'pdf' as const,
+    fileName,
+    pageCount: totalPages,
+  });
+
+  // Set page numbers on markers by matching rawLine to reconstructed lines.
+  const linePageMap = new Map<string, number>();
+  for (const line of reconstructedLines) {
+    if (!linePageMap.has(line.text)) {
+      linePageMap.set(line.text, line.page);
+    }
+  }
+
+  report.markers.forEach((m: ParsedMarkerCandidate) => {
+    if (m.rawLine && linePageMap.has(m.rawLine)) {
+      m.page = linePageMap.get(m.rawLine);
+    }
+  });
 
   // ---- Return success with the parsed report ----
   send({
     type: 'PARSE_SUCCESS',
-    requestId: req.requestId,
-    report: {
-      markers,
-      unparsedLines: pagesText
-        .filter((item) => item.text.trim().length === 0)
-        .map((item) => item.text),
-      warnings: ['Auto-extraction completed. Review and confirm markers.'],
-      sourceMeta: {
-        fileName,
-        source: 'pdf' as const,
-        extractedTextAvailable: true,
-        pageCount: totalPages,
-      },
-    },
+    requestId,
+    report,
   } as ReportWorkerResponse);
+
+  currentRequestId = null;
 }
 
 /**
- * Handle a PARSE_SAMPLE request: return a minimal sample report.
+ * Handle a PARSE_SAMPLE request: return bundled sample report via domain data.
  */
 async function handleParseSample(
   req: Extract<ReportWorkerRequest, { type: 'PARSE_SAMPLE' }>,
   send: (msg: ReportWorkerResponse) => void,
 ) {
+  const { requestId } = req;
+  currentRequestId = requestId;
+
+  const report = createSampleParsedReport();
+
   send({
     type: 'PARSE_SUCCESS',
-    requestId: req.requestId,
-    report: {
-      markers: [],
-      unparsedLines: [],
-      warnings: ['Sample report not yet bundled.'],
-      sourceMeta: {
-        fileName: 'sample.pdf',
-        source: 'sample' as const,
-        extractedTextAvailable: false,
-        pageCount: 0,
-      },
-    },
+    requestId,
+    report,
   } as ReportWorkerResponse);
+
+  currentRequestId = null;
+}
+
+/**
+ * Handle a CANCEL_PARSE request: signal cancellation for the target request.
+ */
+function handleCancelParse(
+  req: Extract<ReportWorkerRequest, { type: 'CANCEL_PARSE' }>,
+  send: (msg: ReportWorkerResponse) => void,
+) {
+  const { targetRequestId } = req;
+  if (currentRequestId && currentRequestId === targetRequestId) {
+    send({
+      type: 'PARSE_ERROR',
+      requestId: req.requestId,
+      error: 'Parse cancelled by user.',
+      code: 'CANCELED',
+    } as ReportWorkerResponse);
+    currentRequestId = null;
+  }
 }
 
 /**
@@ -242,15 +277,18 @@ self.addEventListener('message', (event: MessageEvent) => {
           );
           break;
 
+        case 'CANCEL_PARSE':
+          handleCancelParse(
+            req as Extract<ReportWorkerRequest, { type: 'CANCEL_PARSE' }>,
+            (msg) => self.postMessage(msg as ReportWorkerResponse)
+          );
+          break;
+
         // ---------------------------------------------------
         // The following request types are defined in the shared
         // contracts but deferred to later tasks (Plan 03+):
-        //   - CANCEL_PARSE
         //   - ANALYZE_REPORT / CANCEL_ANALYZE
-        // For now we silently ignore them; the workerClient on the
-        // main thread will map them to appropriate UI actions.
         // ---------------------------------------------------
-        case 'CANCEL_PARSE':
         case 'ANALYZE_REPORT':
         case 'CANCEL_ANALYZE':
           // No-op for now; later tasks will implement full lifecycle.
@@ -266,12 +304,16 @@ self.addEventListener('message', (event: MessageEvent) => {
       // Unexpected crash — post an UNKNOWN error so the main thread
       // doesn't hang waiting forever.
       const errorMsg = err instanceof Error ? err.message : String(err);
-      self.postMessage({
-        type: 'PARSE_ERROR',
-        requestId,
-        error: `Worker internal error: ${errorMsg}`,
-        code: 'UNKNOWN',
-      } as ReportWorkerResponse);
+      const reqId = (data as any).requestId as string | undefined;
+      if (reqId) {
+        currentRequestId = null;
+        self.postMessage({
+          type: 'PARSE_ERROR',
+          requestId: reqId,
+          error: `Worker internal error: ${errorMsg}`,
+          code: 'UNKNOWN',
+        } as ReportWorkerResponse);
+      }
     }
   })();
 });
