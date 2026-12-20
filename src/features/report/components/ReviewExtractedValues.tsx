@@ -11,7 +11,7 @@
  *   advances to `results` on `ANALYZE_SUCCESS`.
  */
 
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { z } from 'zod';
 import {
   Alert,
@@ -475,7 +475,7 @@ export function ReviewExtractedValues() {
   const [newUnit, setNewUnit] = useState('');
 
   // (Re)build editable rows whenever the parsed report changes.
-  useMemo(() => {
+  useEffect(() => {
     const next = (parsedReport?.markers ?? []).map((c) =>
       rowFromCandidate(c, reportSource)
     );
