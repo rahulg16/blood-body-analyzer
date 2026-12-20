@@ -91,6 +91,7 @@ type FlowState = {
   analysis: AnalysisResult | null;
 
   importStatus: ImportStatus;
+  importError: string | null;
   parseProgress: ParseProgress | null;
   analysisStatus: AnalysisStatus;
   analysisError: string | null;
@@ -144,6 +145,7 @@ function createCleanFlowState(): FlowState {
     confirmedMarkers: [],
     analysis: null,
     importStatus: 'idle',
+    importError: null,
     parseProgress: null,
     analysisStatus: 'idle',
     analysisError: null,
@@ -187,7 +189,7 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
       return;
     }
 
-    set({ importStatus: 'parsing', parseProgress: null, parsedReport: null });
+    set({ importStatus: 'parsing', parseProgress: null, parsedReport: null, importError: null });
 
     try {
       const result = await extractPdfFile(file, {
@@ -208,23 +210,27 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
           importStatus: 'success',
           parseProgress: null,
           step: 'review',
+          importError: null,
         });
       } else {
         set({
           importStatus: 'error',
           parseProgress: null,
+          importError: result.error,
         });
       }
     } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
       set({
         importStatus: 'error',
         parseProgress: null,
+        importError: errorMsg,
       });
     }
   },
 
   loadSampleReport: async () => {
-    set({ importStatus: 'parsing', parseProgress: null, parsedReport: null });
+    set({ importStatus: 'parsing', parseProgress: null, parsedReport: null, importError: null });
 
     try {
       const { createSampleParsedReport } = await import('../data/sampleReport');
@@ -236,19 +242,21 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
         step: 'review',
       });
     } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
       set({
         importStatus: 'error',
         parseProgress: null,
+        importError: errorMsg,
       });
     }
   },
 
   cancelPdfImport: () => {
-    set({ importStatus: 'idle', parseProgress: null, parsedReport: null });
+    set({ importStatus: 'idle', parseProgress: null, parsedReport: null, importError: null });
   },
 
   /** Clear an import error so the user can drop a new file or retry. */
-  clearImportError: () => set({ importStatus: 'idle' }),
+  clearImportError: () => set({ importStatus: 'idle', importError: null }),
 
   confirmReviewedMarkers: async (markers) => {
     // Stash the confirmed markers and mark analysis as in flight.

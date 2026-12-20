@@ -28,6 +28,7 @@ export function ParseProgress() {
     importStatus,
     parseProgress,
     parsedReport,
+    importError,
     cancelPdfImport,
   } = useAnalyzerStore();
 
@@ -73,10 +74,14 @@ export function ParseProgress() {
       <Alert color="red" variant="light" radius="lg">
         <Stack gap="sm">
           <Text fw={700}>Parse error</Text>
-          <Text size="sm" c="dimmed">
-            Unable to extract data from the PDF. Try a different file or use
-            the sample report.
-          </Text>
+          {importError ? (
+            <Text size="sm" c="dimmed">{importError}</Text>
+          ) : (
+            <Text size="sm" c="dimmed">
+              Unable to extract data from the PDF. Try a different file or use
+              the sample report.
+            </Text>
+          )}
         </Stack>
       </Alert>
     );
