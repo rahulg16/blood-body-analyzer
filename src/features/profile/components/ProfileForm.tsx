@@ -10,7 +10,7 @@ import type { Profile, Sex } from '../../../types/profile';
 const profileSchema = z.object({
   name: z.string().optional(),
   age: z
-    .string()
+    .preprocess((val) => (typeof val === 'number' ? String(val) : val), z.string())
     .refine(
       (val) => {
         if (!val || val.trim() === '') return true;

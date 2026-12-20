@@ -11,9 +11,9 @@ test.describe('Profile flow', () => {
     await page.getByLabel(/name/i).fill('John Doe');
     await page.getByLabel(/age/i).fill('35');
 
-    // Select sex via Mantine Select: click the textbox input to open listbox, then click option
+    // Select sex via Mantine Select: click the textbox input to open listbox, then click exact option
     await page.getByRole('textbox', { name: 'Sex (optional)' }).click();
-    await page.getByRole('option', { name: 'Male' }).click();
+    await page.getByRole('option', { name: 'Male', exact: true }).click();
 
     // Submit
     await page.getByRole('button', { name: /confirm & analyze/i }).click();
