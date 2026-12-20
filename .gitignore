@@ -28,3 +28,6 @@ dist-ssr
 
 # SDD agent memory (agent-internal state, not committed)
 .sdd-memory.json
+
+# Agent reports (implementation task reports, not committed)
+.agent-reports/
