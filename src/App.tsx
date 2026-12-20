@@ -1,12 +1,13 @@
 import { Component, type ErrorInfo, type PropsWithChildren } from 'react';
 import { Center } from '@mantine/core';
-import { Activity, ListChecks } from 'lucide-react';
+import { Activity } from 'lucide-react';
 import { AppProviders } from './app/providers';
 import { AppLayout } from './app/AppLayout';
 import { EmptyState } from './components/common/EmptyState';
 import { ErrorState } from './components/common/ErrorState';
 import ProfileForm from './features/profile/components/ProfileForm';
 import { PdfUploadDropzone } from './features/upload/components/PdfUploadDropzone';
+import { ReviewExtractedValues } from './features/report/components/ReviewExtractedValues';
 import { useAnalyzerStore } from './store/useAnalyzerStore';
 
 type BoundaryState = { error: Error | null };
@@ -54,15 +55,7 @@ function StepContent() {
     case 'upload':
       return <PdfUploadDropzone />;
     case 'review':
-      return (
-        <EmptyState
-          icon={<ListChecks size={24} />}
-          title="Review extracted values"
-          description="Editable marker review is added in a later task."
-          actionLabel="Start over"
-          onAction={resetFlow}
-        />
-      );
+      return <ReviewExtractedValues />;
     case 'results':
       return (
         <EmptyState

@@ -23,6 +23,10 @@ import { matchMarkers } from '../domain/report/matchMarkers';
 import { buildReport } from '../domain/report/buildReport';
 import { markerDictionary } from '../domain/markers/markerDictionary';
 import { createSampleParsedReport } from '../data/sampleReport';
+import type { ConfirmedMarker } from '../types/report';
+import type { AnalysisResult, MarkerAnalysis } from '../types/analysis';
+import type { MarkerStatus } from '../types/marker';
+import { formatRange, formatValue } from '../lib/format';
 
 // Initialise pdfjs-dist once on first message.
 // We set PDFJS.workerSrc to the pdfjs-dist worker script located in node_modules.
@@ -236,6 +240,113 @@ function handleCancelParse(
 }
 
 /**
+ * Handle an ANALYZE_REPORT request: run the (placeholder) analysis engine
+ * over the confirmed markers and return ANALYZE_SUCCESS / ANALYZE_ERROR.
+ * Plan 04 replaces buildPlaceholderAnalysis with the real engine.
+ */
+async function handleAnalyzeReport(
+  req: Extract<ReportWorkerRequest, { type: 'ANALYZE_REPORT' }>,
+  send: (msg: ReportWorkerResponse) => void,
+) {
+  const { requestId, markers } = req;
+  currentRequestId = requestId;
+  try {
+    const analysis = buildPlaceholderAnalysis(markers);
+    send({
+      type: 'ANALYZE_SUCCESS',
+      requestId,
+      analysis,
+    } as ReportWorkerResponse);
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : String(err);
+    send({
+      type: 'ANALYZE_ERROR',
+      requestId,
+      error: `Analysis failed: ${errorMsg}`,
+      code: 'UNKNOWN',
+    } as ReportWorkerResponse);
+  }
+  currentRequestId = null;
+}
+
+const STATUS_TO_COUNT: Record<MarkerStatus, keyof AnalysisResult['counts']> = {
+  good: 'good',
+  borderline: 'borderline',
+  needs_attention: 'needsAttention',
+  concerning: 'concerning',
+  unknown: 'unknown',
+};
+
+/**
+ * Placeholder analysis engine (Plan 03).
+ *
+ * Deterministic, range-based direction when a numeric value and a
+ * numeric reference range are both available; otherwise `unknown`.
+ * This is temporary: Plan 04 replaces it with the full analysis engine.
+ */
+function buildPlaceholderAnalysis(markers: ConfirmedMarker[]): AnalysisResult {
+  const counts: AnalysisResult['counts'] = {
+    good: 0,
+    borderline: 0,
+    needsAttention: 0,
+    concerning: 0,
+    unknown: 0,
+  };
+
+  const markerAnalyses: MarkerAnalysis[] = markers.map((m) => {
+    let status: MarkerStatus = 'unknown';
+    let direction: 'low' | 'high' | 'normal' | 'unknown' = 'unknown';
+
+    const valueLabel = formatValue(m.value, m.unit);
+    const rangeLabel = m.refRange
+      ? formatRange(m.refRange.min, m.refRange.max, m.refRange.unit)
+      : '—';
+
+    if (m.value !== undefined && m.refRange?.min !== undefined && m.refRange?.max !== undefined) {
+      if (m.value < m.refRange.min) {
+        direction = 'low';
+        status = 'needs_attention';
+      } else if (m.value > m.refRange.max) {
+        direction = 'high';
+        status = 'needs_attention';
+      } else {
+        direction = 'normal';
+        status = 'good';
+      }
+    }
+
+    counts[STATUS_TO_COUNT[status]]++;
+
+    return {
+      markerId: m.markerId,
+      name: m.name,
+      status,
+      direction,
+      valueLabel,
+      rangeLabel,
+      rangeSource: m.refRange?.source ?? 'unknown',
+      shortMeaning:
+        'Placeholder analysis — the full analysis engine is implemented in Plan 04.',
+      detailMeaning:
+        'This temporary result is based only on the reference range when one is available.',
+      whatMayMean: 'Consult a qualified clinician for interpretation of any flagged marker.',
+      suggestions: ['Review flagged results with a doctor or qualified clinician.'],
+      relatedBodyParts: [],
+    };
+  });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    overallText:
+      'Placeholder analysis (Plan 03). Plan 04 will replace this with the full analysis engine.',
+    counts,
+    markers: markerAnalyses,
+    systems: [],
+    highlights: { good: [], needsAttention: [] },
+  };
+}
+
+/**
  * Worker entry point: message dispatcher.
  * Every request must carry `requestId` for correlation; stale replies are
  * ignored by the main-thread workerClient.
@@ -283,13 +394,20 @@ self.addEventListener('message', (event: MessageEvent) => {
           break;
 
         // ---------------------------------------------------
-        // The following request types are defined in the shared
-        // contracts but deferred to later tasks (Plan 03+):
-        //   - ANALYZE_REPORT / CANCEL_ANALYZE
+        // ANALYZE_REPORT is wired here with a placeholder analysis so the
+        // Plan 03 review flow (Confirm & Analyze -> ANALYZE_SUCCESS -> results)
+        // is end-to-end verifiable. Plan 04 replaces buildPlaceholderAnalysis
+        // with the real analysis engine.
         // ---------------------------------------------------
         case 'ANALYZE_REPORT':
+          await handleAnalyzeReport(
+            req as Extract<ReportWorkerRequest, { type: 'ANALYZE_REPORT' }>,
+            (msg) => self.postMessage(msg as ReportWorkerResponse)
+          );
+          break;
+
         case 'CANCEL_ANALYZE':
-          // No-op for now; later tasks will implement full lifecycle.
+          // No-op placeholder; analysis cancellation is deferred to Plan 04.
           break;
 
         default:

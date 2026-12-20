@@ -247,6 +247,38 @@ function lookupMarker(normalized: string): MarkerEntry | undefined {
   return markerDictionary[normalized];
 }
 
+// Look up a marker entry by its canonical id (dictionary key).
+function getMarkerById(markerId: string): MarkerEntry | undefined {
+  return markerDictionary[markerId];
+}
+
+// All entries with their canonical id, useful for select lists.
+function getMarkerEntries(): Array<{ id: string; entry: MarkerEntry }> {
+  return Object.entries(markerDictionary).map(([id, entry]) => ({ id, entry }));
+}
+
+// Options for a Mantine Select of markers.
+function getMarkerOptions(): Array<{ value: string; label: string }> {
+  return getMarkerEntries().map(({ id }) => ({
+    value: id,
+    label: id
+      .replace(/_/g, ' ')
+      .split(' ')
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' '),
+  }));
+}
+
+// Aliases accepted for a canonical marker id (empty array when unknown).
+function getMarkerAliases(markerId: string): string[] {
+  return markerDictionary[markerId]?.aliases ?? [];
+}
+
+// Display label for a canonical marker id.
+function markerLabel(markerId: string): string {
+  return getMarkerOptions().find((o) => o.value === markerId)?.label ?? markerId;
+}
+
 // Get the canonical marker name from a raw token
 function findMarker(raw: string): { canonical: string | null; entry: MarkerEntry | null } {
   const normalized = normalizeToken(raw);
@@ -265,4 +297,14 @@ function findMarker(raw: string): { canonical: string | null; entry: MarkerEntry
 
 export type { MarkerEntry };
 
-export { findMarker, lookupMarker, normalizeToken, markerDictionary };
+export {
+  findMarker,
+  lookupMarker,
+  normalizeToken,
+  markerDictionary,
+  getMarkerById,
+  getMarkerEntries,
+  getMarkerOptions,
+  getMarkerAliases,
+  markerLabel,
+};

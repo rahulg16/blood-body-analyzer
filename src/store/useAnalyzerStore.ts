@@ -61,6 +61,7 @@ type FlowState = {
   importStatus: ImportStatus;
   parseProgress: ParseProgress | null;
   analysisStatus: AnalysisStatus;
+  analysisError: string | null;
   saveStatus: SaveStatus;
 
   selectedMarkerId: string | null;
@@ -110,6 +111,7 @@ function createCleanFlowState(): FlowState {
     importStatus: 'idle',
     parseProgress: null,
     analysisStatus: 'idle',
+    analysisError: null,
     saveStatus: 'idle',
     selectedMarkerId: null,
     selectedPartId: null,
@@ -195,7 +197,7 @@ function runParseRequest(
   });
 }
 
-export const useAnalyzerStore = create<AnalyzerStore>((set) => ({
+export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
   ...createCleanFlowState(),
   history: [],
 
@@ -246,8 +248,30 @@ export const useAnalyzerStore = create<AnalyzerStore>((set) => ({
   /** Clear an import error so the user can drop a new file or retry. */
   clearImportError: () => set({ importStatus: 'idle' }),
 
-  confirmReviewedMarkers: async (_markers) => {
-    warnNotImplemented('confirmReviewedMarkers');
+  confirmReviewedMarkers: async (markers) => {
+    const client = getReportClient();
+    // Stash the confirmed markers and mark analysis as in flight.
+    set({ confirmedMarkers: markers, analysisStatus: 'analyzing', analysisError: null });
+
+    const requestId = client.send({
+      type: 'ANALYZE_REPORT',
+      markers,
+      profile: get().profile ?? {},
+    });
+
+    const unsubscribe = client.onRequest(requestId, (message) => {
+      if (message.type === 'ANALYZE_SUCCESS') {
+        unsubscribe();
+        set({
+          analysis: message.analysis,
+          analysisStatus: 'success',
+          step: 'results',
+        });
+      } else if (message.type === 'ANALYZE_ERROR') {
+        unsubscribe();
+        set({ analysisStatus: 'error', analysisError: message.error });
+      }
+    });
   },
   loadHistory: async () => {
     warnNotImplemented('loadHistory');
