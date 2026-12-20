@@ -26,12 +26,13 @@ export interface MarkerListProps {
   onSelect: (markerId: string) => void;
   selectedMarkerId?: string;
   className?: string;
-  onPartFocus?: (partId: BodyPartId) => void;
+  onPartFocus?: (partId: BodyPartId | null) => void;
 }
 
 export function MarkerList({
   markers,
   onSelect,
+  selectedMarkerId,
   className,
   onPartFocus,
 }: MarkerListProps) {
@@ -41,7 +42,7 @@ export function MarkerList({
     | 'good'
     | 'unknown'
   >('all');
-  const { selectedPartId } = useAnalyzerStore.getState();
+  const selectedPartId = useAnalyzerStore((state) => state.selectedPartId);
 
   const filtered = useMemo(() => {
     if (tab === 'all') return markers;
@@ -103,6 +104,7 @@ export function MarkerList({
                     key={m.markerId}
                     marker={m}
                     onSelect={onSelect}
+                    selectedMarkerId={selectedMarkerId}
                     onPartFocus={onPartFocus}
                   />
                 ))}

@@ -1,0 +1,45 @@
+.canvasWrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 300px;
+  background: #0b0c10;
+  border-radius: 6px;
+  overflow: hidden;
+  display: block;
+}
+
+.canvasWrap canvas {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+.webglFallback {
+  height: 100%;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #0b0c10;
+  border-radius: 6px;
+  color: #e2e8f0;
+  padding: 16px;
+  text-align: center;
+}
+
+.cameraOverlay {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.cameraOverlay > * {
+  pointer-events: auto;
+}

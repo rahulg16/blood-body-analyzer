@@ -13,9 +13,12 @@ import { ReviewExtractedValues } from './features/report/components/ReviewExtrac
 import { ReportSummary } from './features/report/components/ReportSummary';
 import { MarkerList } from './features/report/components/MarkerList';
 import { RecommendationList } from './features/recommendations/components/RecommendationList';
+import { BodyCanvas } from './features/body-map/components/BodyCanvas';
+import { BodyPartPanel } from './features/body-map/components/BodyPartPanel';
 import { useAnalyzerStore } from './store/useAnalyzerStore';
 import type { AnalysisResult } from './types/analysis';
 import type { AnalysisStatus } from './store/useAnalyzerStore';
+import type { BodyPartId } from './types/body';
 
 type BoundaryState = { error: Error | null };
 
@@ -61,6 +64,7 @@ function StepContent() {
   const setStep = useAnalyzerStore((state) => state.setStep);
   const cancelAnalysis = useAnalyzerStore((state) => state.cancelAnalysis);
   const setSelectedMarker = useAnalyzerStore((state) => state.setSelectedMarker);
+  const setSelectedPart = useAnalyzerStore((state) => state.setSelectedPart);
   const selectedMarkerId = useAnalyzerStore((state) => state.selectedMarkerId);
 
   const isMobile = useMediaQuery('(max-width: 767px)') ?? false;
@@ -83,6 +87,7 @@ function StepContent() {
           onBackToReview={() => setStep('review')}
           onCancelAnalysis={cancelAnalysis}
           onSelectMarker={setSelectedMarker}
+          onSelectPart={setSelectedPart}
           selectedMarkerId={selectedMarkerId}
         />
       );
@@ -100,6 +105,7 @@ interface ResultsDashboardProps {
   onBackToReview: () => void;
   onCancelAnalysis: () => void;
   onSelectMarker: (id: string | null) => void;
+  onSelectPart: (id: BodyPartId | null) => void;
   selectedMarkerId: string | null;
 }
 
@@ -112,6 +118,7 @@ function ResultsDashboard({
   onBackToReview,
   onCancelAnalysis,
   onSelectMarker,
+  onSelectPart,
   selectedMarkerId,
 }: ResultsDashboardProps) {
   // Loading state
@@ -186,12 +193,16 @@ function ResultsDashboard({
               markers={markerAnalyses}
               onSelect={onSelectMarker}
               selectedMarkerId={selectedMarkerId ?? undefined}
+              onPartFocus={onSelectPart}
             />
+            <Title order={3}>Body map</Title>
+            <BodyPartPanel />
+            <BodyCanvas />
             <Title order={3}>Recommendations</Title>
             <RecommendationList analyses={markerAnalyses} />
           </Stack>
         ) : (
-          // Desktop: split view — markers on left, body map placeholder on right
+          // Desktop: split view — markers on left, body map on right
           <Group gap="lg" wrap="wrap">
             <Stack gap="md" style={{ flex: 1, minWidth: 0 }}>
               <Title order={3}>Marker results</Title>
@@ -199,22 +210,17 @@ function ResultsDashboard({
                 markers={markerAnalyses}
                 onSelect={onSelectMarker}
                 selectedMarkerId={selectedMarkerId ?? undefined}
+                onPartFocus={onSelectPart}
               />
             </Stack>
-            <Card p="md" withBorder radius="lg" style={{ minWidth: 320, maxWidth: 420 }}>
-              <Title order={3}>Body map (syncs with marker selection)</Title>
+            <Card p="md" withBorder radius="lg" style={{ minWidth: 320, maxWidth: 420, height: '100%' }}>
+              <Title order={3}>Body map</Title>
               <Text size="sm" c="dimmed" mb="md">
-                Select a marker to highlight its related body system here.
-                Interactive 3D body map comes in Plan 05.
+                Select a body part to focus it in 3D and view related markers.
+                Clicking a marker focuses its related part.
               </Text>
-              <Center mih={240} style={{ width: '100%' }}>
-                <Stack align="center" gap="sm" ta="center">
-                  <Activity size={32} />
-                  <Text size="xs" c="dimmed">
-                    Body map placeholder
-                  </Text>
-                </Stack>
-              </Center>
+              <BodyCanvas />
+              <BodyPartPanel />
             </Card>
           </Group>
         )}

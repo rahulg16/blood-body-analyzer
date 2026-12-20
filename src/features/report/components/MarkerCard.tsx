@@ -20,7 +20,8 @@ import { statusBadge } from './MarkerTooltip';
 export interface MarkerCardProps {
   marker: MarkerAnalysis;
   onSelect: (markerId: string) => void;
-  onPartFocus?: (partId: BodyPartId) => void;
+  selectedMarkerId?: string;
+  onPartFocus?: (partId: BodyPartId | null) => void;
 }
 
 /**
@@ -30,11 +31,13 @@ export interface MarkerCardProps {
 export function MarkerCard({
   marker,
   onSelect,
+  selectedMarkerId,
   onPartFocus,
 }: MarkerCardProps) {
   const { color, label: statusLabel } = statusBadge(marker.status);
   const isFlagged =
     marker.status === 'needs_attention' || marker.status === 'concerning';
+  const isSelected = marker.markerId === selectedMarkerId;
 
   return (
     <Card
@@ -53,10 +56,13 @@ export function MarkerCard({
                 : '#7f8c8d',
         borderLeftWidth: 4,
         borderLeftStyle: 'solid',
+        ...(isSelected
+          ? { boxShadow: '0 0 0 3px rgba(46, 204, 113, 0.55)' }
+          : {}),
       }}
       onClick={() => {
         onSelect(marker.markerId);
-        onPartFocus?.(marker.relatedBodyParts?.[0] as BodyPartId);
+        onPartFocus?.(marker.relatedBodyParts?.[0] ?? null);
       }}
     >
       <Stack gap="xs" align="start">
