@@ -38,6 +38,9 @@ const MAX_PDF_SIZE = 10 * 1024 * 1024;
 let reportWorker: Worker | null = null;
 let reportClient: ReportWorkerClient | null = null;
 
+/** Tracks the in-flight analysis requestId so CANCEL_ANALYZE can target it. */
+let analysisRequestId: string | null = null;
+
 function getReportClient(): ReportWorkerClient {
   if (!reportClient) {
     const worker = new Worker(
@@ -84,6 +87,7 @@ export type AnalyzerStore = FlowState & {
   cancelPdfImport(): void;
   clearImportError(): void;
   confirmReviewedMarkers(markers: ConfirmedMarker[]): Promise<void>;
+  cancelAnalysis(): void;
   loadHistory(): Promise<void>;
   openSavedAnalysis(id: string): Promise<void>;
   deleteSavedAnalysis(id: string): Promise<void>;
@@ -258,10 +262,12 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
       markers,
       profile: get().profile ?? {},
     });
+    analysisRequestId = requestId;
 
     const unsubscribe = client.onRequest(requestId, (message) => {
       if (message.type === 'ANALYZE_SUCCESS') {
         unsubscribe();
+        analysisRequestId = null;
         set({
           analysis: message.analysis,
           analysisStatus: 'success',
@@ -269,10 +275,23 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
         });
       } else if (message.type === 'ANALYZE_ERROR') {
         unsubscribe();
+        analysisRequestId = null;
         set({ analysisStatus: 'error', analysisError: message.error });
       }
     });
   },
+
+  cancelAnalysis: () => {
+    set({ analysisStatus: 'idle', analysisError: null });
+    if (reportClient && analysisRequestId) {
+      reportClient.send({
+        type: 'CANCEL_ANALYZE',
+        targetRequestId: analysisRequestId,
+      });
+      analysisRequestId = null;
+    }
+  },
+
   loadHistory: async () => {
     warnNotImplemented('loadHistory');
   },

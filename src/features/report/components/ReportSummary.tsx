@@ -1,4 +1,5 @@
-import { Card, Stack, Badge, Text, Button } from '@mantine/core';
+import { Card, Stack, Badge, Text, Button, Group, Alert } from '@mantine/core';
+import { Info } from 'lucide-react';
 import type { AnalysisResult } from '../../../types/analysis';
 import { DisclaimerBanner } from '../../../components/common/DisclaimerBanner';
 
@@ -9,6 +10,7 @@ import { DisclaimerBanner } from '../../../components/common/DisclaimerBanner';
 export interface ReportSummaryProps {
   analysis: AnalysisResult | null;
   onNewAnalysis: () => void;
+  onBackToReview: () => void;
 }
 
 /**
@@ -37,6 +39,7 @@ function summaryStatusColor(
 export function ReportSummary({
   analysis,
   onNewAnalysis,
+  onBackToReview,
 }: ReportSummaryProps) {
   const counts = useSummaryCounts(analysis);
   const total =
@@ -67,61 +70,62 @@ export function ReportSummary({
     }
     if (borderline > 0) {
       parts.push(
-        `${borderline} ${borderline === 1 ? 'value' : 'values'} slightly outside normal range`
+        `${borderline} ${borderline === 1 ? 'value' : 'values'} close to range edge`
       );
     }
     if (needsAttention > 0) {
       parts.push(
-        `${needsAttention} ${needsAttention === 1 ? 'value' : 'values'} need attention`
+        `${needsAttention} ${needsAttention === 1 ? 'value' : 'values'} outside normal range`
       );
     }
     if (concerning > 0) {
       parts.push(
-        `${concerning} ${concerning === 1 ? 'value' : 'values'} need concern`
+        `${concerning} ${concerning === 1 ? 'value' : 'values'} significantly outside range`
       );
     }
 
     overview = parts.length > 0 ? parts.join(', ') + '.' : 'No results to display.';
   }
 
+  const flagged = counts.needsAttention > 0 || counts.concerning > 0;
+
   return (
     <Card p="lg" withBorder radius="lg" style={{ marginBottom: 24 }}>
       <Stack gap="sm">
-        {/* Status badge with counts */}
-        <Badge
-          color={
-            statusColor === 'good'
-              ? 'teal'
-              : statusColor === 'borderline'
-                ? 'yellow'
-                : statusColor === 'needs_attention'
-                  ? 'orange'
-                  : 'red'
-          }
-          radius="sm"
-          style={{ marginRight: 8, float: 'right' }}
-        >
-          {statusColor}: {counts[statusColor as keyof typeof counts]}
-        </Badge>
-
-        {/* Count badges inline */}
-        <Stack gap="sm" style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap' }}>
-          <Badge color="teal" radius="sm" variant="light">
-            {counts.good} good
+        {/* Status badge + counts row */}
+        <Group justify="space-between" align="center" wrap="wrap">
+          <Badge
+            color={
+              statusColor === 'good'
+                ? 'teal'
+                : statusColor === 'borderline'
+                  ? 'yellow'
+                  : statusColor === 'needs_attention'
+                    ? 'orange'
+                    : 'red'
+            }
+            radius="sm"
+          >
+            {statusColor}: {counts[statusColor as keyof typeof counts]}
           </Badge>
-          <Badge color="yellow" radius="sm" variant="light">
-            {counts.borderline} borderline
-          </Badge>
-          <Badge color="orange" radius="sm" variant="light">
-            {counts.needsAttention} needs attention
-          </Badge>
-          <Badge color="red" radius="sm" variant="light">
-            {counts.concerning} concerning
-          </Badge>
-          <Badge color="slate" radius="sm" variant="light">
-            {counts.unknown} unknown
-          </Badge>
-        </Stack>
+          <Group gap="xs" wrap="wrap">
+            <Badge color="teal" radius="sm" variant="light">
+              {counts.good} good
+            </Badge>
+            <Badge color="yellow" radius="sm" variant="light">
+              {counts.borderline} borderline
+            </Badge>
+            <Badge color="orange" radius="sm" variant="light">
+              {counts.needsAttention} needs attention
+            </Badge>
+            <Badge color="red" radius="sm" variant="light">
+              {counts.concerning} concerning
+            </Badge>
+            <Badge color="slate" radius="sm" variant="light">
+              {counts.unknown} unknown
+            </Badge>
+          </Group>
+        </Group>
 
         {/* Plain-language overview */}
         <Text size="sm" c="dimmed" style={{ marginTop: 8 }}>
@@ -135,14 +139,32 @@ export function ReportSummary({
           </Text>
         )}
 
-        {/* Action button */}
-        <Button
-          variant="light"
-          style={{ marginTop: 12, float: 'right' }}
-          onClick={onNewAnalysis}
-        >
-          New analysis
-        </Button>
+        {/* Flagged notice */}
+        {flagged && (
+          <Alert
+            color="red"
+            variant="light"
+            radius="sm"
+            mt="md"
+            icon={<Info size={16} />}
+          >
+            <Text size="sm">
+              Some results need attention. Please discuss them with a qualified
+              clinician. This app provides educational information only — not
+              diagnosis or medical advice.
+            </Text>
+          </Alert>
+        )}
+
+        {/* Action buttons */}
+        <Group justify="space-between" align="center" mt="xl" wrap="wrap">
+          <Button variant="outline" onClick={onBackToReview}>
+            Back to review
+          </Button>
+          <Button variant="teal" onClick={onNewAnalysis}>
+            New analysis
+          </Button>
+        </Group>
 
         <DisclaimerBanner />
       </Stack>

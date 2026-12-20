@@ -1,16 +1,25 @@
 import { useState, useMemo } from 'react';
-import { Tabs, Text } from '@mantine/core';
+import { Tabs, Text, Stack } from '@mantine/core';
 import { MarkerCard } from './MarkerCard';
 import type { MarkerAnalysis } from '../../../types/analysis';
 import type { BodyPartId } from '../../../types/body';
 import { useAnalyzerStore } from '../../../store/useAnalyzerStore';
 
 /**
- * Filters markers by status and renders MarkerCard for each.
+ * Tabs: All / Needs attention / Good / No data
+ */
+const STATUS_TABS = [
+  { value: 'all', label: 'All' },
+  { value: 'needs_attention', label: 'Needs attention' },
+  { value: 'good', label: 'Good' },
+  { value: 'unknown', label: 'No data' },
+] as const;
+
+/**
+ * MarkerList - tabs-filtered list of marker cards with part-based filtering.
  *
- * Tabs: All / Good / Borderline / Needs attention / Concerning / No data
- * Part filtering: when a body part is selected, only show markers
- * related to that part.
+ * When a body part is selected (from the 3D map or card click), only markers
+ * related to that part are shown.
  */
 export interface MarkerListProps {
   markers: MarkerAnalysis[];
@@ -20,18 +29,6 @@ export interface MarkerListProps {
   onPartFocus?: (partId: BodyPartId) => void;
 }
 
-const STATUS_TABS = [
-  { value: 'all', label: 'All' },
-  { value: 'good', label: 'Good' },
-  { value: 'borderline', label: 'Borderline' },
-  { value: 'needs_attention', label: 'Needs attention' },
-  { value: 'concerning', label: 'Concerning' },
-  { value: 'unknown', label: 'No data' },
-] as const;
-
-/**
- * MarkerList - tabs-filtered list of marker cards with part-based filtering.
- */
 export function MarkerList({
   markers,
   onSelect,
@@ -40,10 +37,8 @@ export function MarkerList({
 }: MarkerListProps) {
   const [tab, setTab] = useState<
     | 'all'
-    | 'good'
-    | 'borderline'
     | 'needs_attention'
-    | 'concerning'
+    | 'good'
     | 'unknown'
   >('all');
   const { selectedPartId } = useAnalyzerStore.getState();
@@ -62,59 +57,60 @@ export function MarkerList({
 
   const displayPart = selectedPartId
     ? `Related to ${selectedPartId}`
-    : 'All body parts';
+    : 'All markers';
 
   const activeTab = selectedPartId ? 'part' : tab;
 
   return (
-    <Tabs
-      value={activeTab as string}
-      onChange={(value: string | null) =>
-        setTab((value || 'all') as never)
-      }
-      className={className}
-      variant="outline"
-    >
-      {/* Part filter section displayed when a part is selected */}
-      {selectedPartId && (
-        <Tabs.Tab value="part" disabled>
-          {displayPart}
-        </Tabs.Tab>
-      )}
+    <Stack gap="md" className={className}>
+      <Tabs
+        value={activeTab as string}
+        onChange={(value: string | null) =>
+          setTab((value || 'all') as never)
+        }
+        variant="outline"
+      >
+        {/* Part filter section displayed when a part is selected */}
+        {selectedPartId && (
+          <Tabs.Tab value="part" disabled>
+            {displayPart}
+          </Tabs.Tab>
+        )}
 
-      {STATUS_TABS.map(({ value, label }) => (
-        <Tabs.Tab key={value} value={value as string}>
-          {label}
-        </Tabs.Tab>
-      ))}
+        {STATUS_TABS.map(({ value, label }) => (
+          <Tabs.Tab key={value} value={value as string}>
+            {label}
+          </Tabs.Tab>
+        ))}
 
-      {STATUS_TABS.map(({ value }) => {
-        const panelMarkers =
-          (value as string) === 'part'
-            ? partFiltered
-            : filtered.filter((m) => m.status === value);
-        return (
-          <Tabs.Panel key={value} value={value as string}>
-            {panelMarkers.length === 0 && (
-              <Text size="sm" c="dimmed" style={{ textAlign: 'center', padding: '20px' }}>
-                {(value as string) === 'part'
-                  ? 'No markers related to selected part.'
-                  : 'No markers in this category.'}
-              </Text>
-            )}
-            <div style={{ padding: '8px 0' }}>
-              {panelMarkers.map((m) => (
-                <MarkerCard
-                  key={m.markerId}
-                  marker={m}
-                  onSelect={onSelect}
-                  onPartFocus={onPartFocus}
-                />
-              ))}
-            </div>
-          </Tabs.Panel>
-        );
-      })}
-    </Tabs>
+        {STATUS_TABS.map(({ value }) => {
+          const panelMarkers =
+            (value as string) === 'part'
+              ? partFiltered
+              : filtered.filter((m) => m.status === value);
+          return (
+            <Tabs.Panel key={value} value={value as string}>
+              {panelMarkers.length === 0 && (
+                <Text size="sm" c="dimmed" style={{ textAlign: 'center', padding: '20px' }}>
+                  {(value as string) === 'part'
+                    ? 'No markers related to selected part.'
+                    : 'No markers in this category.'}
+                </Text>
+              )}
+              <div style={{ padding: '8px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {panelMarkers.map((m) => (
+                  <MarkerCard
+                    key={m.markerId}
+                    marker={m}
+                    onSelect={onSelect}
+                    onPartFocus={onPartFocus}
+                  />
+                ))}
+              </div>
+            </Tabs.Panel>
+          );
+        })}
+      </Tabs>
+    </Stack>
   );
 }

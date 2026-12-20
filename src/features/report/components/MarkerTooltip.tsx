@@ -1,23 +1,22 @@
 import { Tooltip } from '@mantine/core';
 import type { MarkerAnalysis } from '../../../types/analysis';
 
+import { getMarkerExplanation } from '../../../domain/markers/markerExplanations';
+
 /**
  * Tooltip component for a marker card.
  * Shows the short plain-English explanation of the marker.
  */
 export function MarkerTooltip({
   markerId,
-  value,
-  unit,
 }: {
   markerId: string;
-  value?: number;
-  unit?: string;
 }) {
-  const short = value !== undefined ? `${value} ${unit || ''}` : markerId;
+  const explanation = getMarkerExplanation(markerId);
+  const label = explanation?.short ?? markerId;
 
   return (
-    <Tooltip style={{ maxWidth: 360 }} position="top" label={short}>
+    <Tooltip style={{ maxWidth: 360 }} position="top" label={label}>
       {markerId}
     </Tooltip>
   );
