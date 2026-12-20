@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type PropsWithChildren } from 'react';
-import { Badge, Button, Card, Center, Group, Stack, Text, Title } from '@mantine/core';
-import { Activity, ArrowRight, FileText, ListChecks } from 'lucide-react';
+import { Center } from '@mantine/core';
+import { Activity, FileText, ListChecks } from 'lucide-react';
 import { AppProviders } from './app/providers';
 import { AppLayout } from './app/AppLayout';
 import { EmptyState } from './components/common/EmptyState';

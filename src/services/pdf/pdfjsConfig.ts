@@ -12,7 +12,7 @@
 // Import pdfjs-dist styles/globals if needed.
 // The pdfjs-dist lib ships its own CSS; we do not import it here to avoid
 // CSS-in-JS conflicts with the Mantine theme. If the lib adds a global
- * stylesheet in a future version, add it to `index.css` with a scoping class.
+// stylesheet in a future version, add it to `index.css` with a scoping class.
 
 /**
  * Resolve the pdfjs-worker URL for Vite module workers.
@@ -41,7 +41,6 @@ export function getPdfjsWorkerUrl(): string {
  *   whole document.
  */
 export const PDFJS_CONFIG = {
-  // @ts-expect-error — pdfjs types may not have all these fields in minor versions
   isRangeEnabled: true,
   removeCombinedFonts: true,
   removeUnknownFontCID: true,

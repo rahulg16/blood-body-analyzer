@@ -13,24 +13,17 @@
  * - Stale responses ignored via requestId comparison.
  */
 
-<<<<<<< Updated upstream
 import type {
   ReportWorkerRequest,
   ReportWorkerResponse,
-} from '../workers/workerTypes';
-import type { Profile } from '../types/profile';
-=======
-import type { ReportWorkerResponse } from '../workerTypes';
-import { analyzeReport } from '../../domain/analysis/analyzeReport';
-import type { Profile } from '../../types/profile';
->>>>>>> Stashed changes
+} from './workerTypes';
+import type { ParsedMarkerCandidate } from '../types/marker';
 
 // Initialise pdfjs-dist once on first message.
 // We set PDFJS.workerSrc to the pdfjs-dist worker script located in node_modules.
 // In a Vite module worker, import.meta.url resolves to the worker's own URL,
 // so ../node_modules/ resolves correctly to the project root.
 let pdfjsInitialized = false;
-let pdfjsPromise: Promise<typeof import('pdfjs-dist')> | null = null;
 
 async function ensurePdfjsInitialized() {
   if (pdfjsInitialized) return;
@@ -39,8 +32,10 @@ async function ensurePdfjsInitialized() {
   // Set workerSrc relative to the worker's import.meta.url.
   // From src/workers/reportWorker.ts, ../node_modules/pdfjs-dist/pdf.worker.mjs
   // resolves to the project-level node_modules, which Vite copies to dist.
-  // @ts-expect-error — pdfjs runtime property
-  pdfjs.PDFJS.workerSrc = new URL('../node_modules/pdfjs-dist/pdf.worker.mjs', import.meta.url).href;
+  pdfjs.PDFJS.workerSrc = new URL(
+    '../node_modules/pdfjs-dist/pdf.worker.mjs',
+    import.meta.url
+  ).href;
 }
 
 /**
@@ -52,10 +47,10 @@ async function ensurePdfjsInitialized() {
  *   4. Post PARSE_PROGRESS during extraction; post final PARSE_SUCCESS / PARSE_ERROR.
  */
 async function handleParsePdf(
-  req: ReportWorkerRequest,
+  req: Extract<ReportWorkerRequest, { type: 'PARSE_PDF' }>,
   send: (msg: ReportWorkerResponse) => void,
 ) {
-  const { buffer, fileName, profile } = req;
+  const { buffer, fileName } = req;
 
   // ---- Defensive validation (worker-side; main thread also validates) ----
   if (!buffer || buffer.byteLength === 0) {
@@ -99,7 +94,6 @@ async function handleParsePdf(
   await ensurePdfjsInitialized();
   const pdfjs = await import('pdfjs-dist/build/pdf.mjs');
   // pdfjs is already initialized; use the globally configured workerSrc.
-  // @ts-expect-error — pdfjs runtime type extension
   const pdf = await pdfjs.PDFJS.getDocument({ data: buffer }).promise;
   const totalPages = pdf.numPages;
 
@@ -148,7 +142,7 @@ async function handleParsePdf(
   // ---- Build placeholder marker candidates from extracted lines ----
   // TODO: Detailed marker matching (regex → marker database) is Task 3 (Plan 03).
   // For now, create minimal markers so the Review UI has rows to display.
-  const markers = pagesText
+  const markers: ParsedMarkerCandidate[] = pagesText
     .filter((item) => item.text.length > 0)
     .map((item, idx) => ({
       id: `marker-${req.requestId}-${item.page || idx}`,
@@ -170,7 +164,9 @@ async function handleParsePdf(
     requestId: req.requestId,
     report: {
       markers,
-      unparsedLines: pagesText.filter((item) => item.text.trim().length === 0).map((item) => item.text),
+      unparsedLines: pagesText
+        .filter((item) => item.text.trim().length === 0)
+        .map((item) => item.text),
       warnings: ['Auto-extraction completed. Review and confirm markers.'],
       sourceMeta: {
         fileName,
@@ -186,7 +182,7 @@ async function handleParsePdf(
  * Handle a PARSE_SAMPLE request: return a minimal sample report.
  */
 async function handleParseSample(
-  req: ReportWorkerRequest,
+  req: Extract<ReportWorkerRequest, { type: 'PARSE_SAMPLE' }>,
   send: (msg: ReportWorkerResponse) => void,
 ) {
   send({
@@ -233,11 +229,17 @@ self.addEventListener('message', (event: MessageEvent) => {
     try {
       switch (type) {
         case 'PARSE_PDF':
-          await handleParsePdf(req, (msg) => send(msg as ReportWorkerResponse));
+          await handleParsePdf(
+            req as Extract<ReportWorkerRequest, { type: 'PARSE_PDF' }>,
+            (msg) => self.postMessage(msg as ReportWorkerResponse)
+          );
           break;
 
         case 'PARSE_SAMPLE':
-          await handleParseSample(req, (msg) => send(msg as ReportWorkerResponse));
+          await handleParseSample(
+            req as Extract<ReportWorkerRequest, { type: 'PARSE_SAMPLE' }>,
+            (msg) => self.postMessage(msg as ReportWorkerResponse)
+          );
           break;
 
         // ---------------------------------------------------
@@ -263,9 +265,8 @@ self.addEventListener('message', (event: MessageEvent) => {
     } catch (err) {
       // Unexpected crash — post an UNKNOWN error so the main thread
       // doesn't hang waiting forever.
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const errorMsg = err instanceof Error ? err.message : String(err);
-      send({
+      self.postMessage({
         type: 'PARSE_ERROR',
         requestId,
         error: `Worker internal error: ${errorMsg}`,

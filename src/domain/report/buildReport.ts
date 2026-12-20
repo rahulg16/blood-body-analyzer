@@ -11,15 +11,8 @@
  4. Ensure all payloads are serializable (no function references, etc.).
  */
 
-import type {
-  ParsedMarkerCandidate,
-  ParsedReport,
-  ReferenceRange,
-} from '../types/report';
-import type {
-  MatchResult,
-  extractValueUnit,
-} from './matchMarkers';
+import type { ParsedReport } from '../../types/report';
+import type { ParsedMarkerCandidate } from '../../types/marker';
 
 // Type for the buildReport input
 type BuildReportInput = {

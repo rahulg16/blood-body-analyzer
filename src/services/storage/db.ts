@@ -1,10 +1,11 @@
 import { openDB, DBSchema } from 'idb';
+import type { SavedAnalysis } from '../../types/analysis';
 
 interface StorageSchema extends DBSchema {
   analyses: {
-    id: string;
-    // Schema version 1: basic analysis record
-    // Future versions can add more keys/indices here
+    value: SavedAnalysis;
+    key: string;
+    indexes: { createdAt: string };
   };
 }
 
@@ -55,7 +56,8 @@ export async function listAnalysesDB(): Promise<SavedAnalysis[]> {
   const all = await store.getAll();
   // Sort by createdAt descending (newest first)
   return all.sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    (a: SavedAnalysis, b: SavedAnalysis) =>
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 }
 

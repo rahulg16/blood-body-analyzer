@@ -1,7 +1,6 @@
-import React from 'react';
-import { Card, Stack, Badge, Text } from '@mantine/core';
-import type { AnalysisResult } from '@/types/analysis';
-import { DisclaimerBanner } from '@/components/common/DisclaimerBanner';
+import { Card, Stack, Badge, Text, Button } from '@mantine/core';
+import type { AnalysisResult } from '../../../types/analysis';
+import { DisclaimerBanner } from '../../../components/common/DisclaimerBanner';
 
 /**
  * Summary banner showing overall analysis counts and plain-language overview.
@@ -26,7 +25,7 @@ function useSummaryCounts(analysis: AnalysisResult | null) {
  * Gets the primary status color key for the summary badge.
  */
 function summaryStatusColor(
-  counts: ReturnType<typeof useSummaryCounts>['good'],
+  counts: ReturnType<typeof useSummaryCounts>
 ): 'good' | 'borderline' | 'needs_attention' | 'concerning' {
   if (counts.concerning > 0) return 'concerning';
   if (counts.needsAttention > 0) return 'needs_attention';
@@ -40,7 +39,12 @@ export function ReportSummary({
   onNewAnalysis,
 }: ReportSummaryProps) {
   const counts = useSummaryCounts(analysis);
-  const total = Object.values(counts).reduce((sum, c) => sum + c, 0);
+  const total =
+    counts.good +
+    counts.borderline +
+    counts.needsAttention +
+    counts.concerning +
+    counts.unknown;
   const statusColor = summaryStatusColor(counts);
 
   // Plain-language overview sentence
@@ -57,37 +61,51 @@ export function ReportSummary({
 
     const parts: string[] = [];
     if (good > 0) {
-      parts.push(`${good} ${good === 1 ? 'value' : 'values'} within normal range`);
+      parts.push(
+        `${good} ${good === 1 ? 'value' : 'values'} within normal range`
+      );
     }
     if (borderline > 0) {
-      parts.push(`${borderline} ${borderline === 1 ? 'value' : 'values'} slightly outside normal range`);
+      parts.push(
+        `${borderline} ${borderline === 1 ? 'value' : 'values'} slightly outside normal range`
+      );
     }
     if (needsAttention > 0) {
-      parts.push(`${needsAttention} ${needsAttention === 1 ? 'value' : 'values'} need attention`);
+      parts.push(
+        `${needsAttention} ${needsAttention === 1 ? 'value' : 'values'} need attention`
+      );
     }
     if (concerning > 0) {
-      parts.push(`${concerning} ${concerning === 1 ? 'value' : 'values'} need concern`);
+      parts.push(
+        `${concerning} ${concerning === 1 ? 'value' : 'values'} need concern`
+      );
     }
 
     overview = parts.length > 0 ? parts.join(', ') + '.' : 'No results to display.';
   }
 
   return (
-    <Card sx={{ mb: 'lg', borderRadius: 'lg' }} title="Analysis Summary" style={{ padding: 'lg' }}>
-      <Stack gap="sm" align="start">
-        <div>
-
+    <Card p="lg" withBorder radius="lg" style={{ marginBottom: 24 }}>
+      <Stack gap="sm">
         {/* Status badge with counts */}
         <Badge
-          color={statusColor === 'good' ? 'teal' : statusColor === 'borderline' ? 'yellow' : statusColor === 'needs_attention' ? 'orange' : 'red'}
+          color={
+            statusColor === 'good'
+              ? 'teal'
+              : statusColor === 'borderline'
+                ? 'yellow'
+                : statusColor === 'needs_attention'
+                  ? 'orange'
+                  : 'red'
+          }
           radius="sm"
-          style={{ mr: '8px', float: 'right' }}
+          style={{ marginRight: 8, float: 'right' }}
         >
           {statusColor}: {counts[statusColor as keyof typeof counts]}
         </Badge>
 
         {/* Count badges inline */}
-        <Stack align="center" direction="horizontal" gap="sm">
+        <Stack gap="sm" style={{ display: 'flex', flexDirection: 'row', flexWrap: 'wrap' }}>
           <Badge color="teal" radius="sm" variant="light">
             {counts.good} good
           </Badge>
@@ -106,13 +124,13 @@ export function ReportSummary({
         </Stack>
 
         {/* Plain-language overview */}
-        <Text size="sm" c="dimmed" style={{ marginTop: '8px' }}>
+        <Text size="sm" c="dimmed" style={{ marginTop: 8 }}>
           {overview}
         </Text>
 
         {/* Overall text from analysis */}
         {analysis && analysis.overallText && (
-          <Text size="sm" c="dimmed" style={{ marginTop: '8px', fontStyle: 'italic' }}>
+          <Text size="sm" c="dimmed" style={{ marginTop: 8, fontStyle: 'italic' }}>
             {analysis.overallText}
           </Text>
         )}
@@ -120,14 +138,13 @@ export function ReportSummary({
         {/* Action button */}
         <Button
           variant="light"
-          style={{ marginTop: '12px', float: 'right' }}
+          style={{ marginTop: 12, float: 'right' }}
           onClick={onNewAnalysis}
         >
           New analysis
         </Button>
 
         <DisclaimerBanner />
-        </div>
       </Stack>
     </Card>
   );

@@ -76,6 +76,9 @@ export type { SampleMarker };
 
 // Export a pre-built ParsedReport compatible with the worker response shape.
 // We create minimal ParsedMarkerCandidate entries from the sample data.
+import type { ParsedReport } from '../types/report';
+import type { ParsedMarkerCandidate } from '../types/marker';
+
 export function createSampleParsedReport(): ParsedReport {
   const markers: ParsedMarkerCandidate[] = sampleMarkers.map((m, idx) => ({
     id: `sample-marker-${idx}`,

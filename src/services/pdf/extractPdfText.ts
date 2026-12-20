@@ -20,12 +20,12 @@
  * is possible. The worker defensively validates the buffer and file type.
  */
 
-import type { PDFJS_CONFIG } from '../services/pdf/pdfjsConfig';
+import { getPdfjsWorkerUrl } from './pdfjsConfig';
 import type {
   ReportWorkerRequest,
   ReportWorkerResponse,
-} from '../workers/workerTypes';
-import type { Profile } from '../types/profile';
+} from '../../workers/workerTypes';
+import type { ParsedMarkerCandidate } from '../../types/marker';
 
 // Types local to this worker module
 type TextItem = {
@@ -46,8 +46,7 @@ async function extractPagesText(
   onProgress: (page: number, totalPages: number, stage: 'extracting') => void,
 ): Promise<{ pagesText: TextItem[]; hasExtractableText: boolean }> {
   // Lazy-initialise pdfjs-dist and set the worker source.
-  const pdfjs = await import('pdfjs-dist');
-  // @ts-expect-error — pdfjs runtime property
+  const pdfjs: any = await import('pdfjs-dist');
   pdfjs.PDFJS.workerSrc = (typeof getPdfjsWorkerUrl === 'function'
     ? getPdfjsWorkerUrl()
     : new URL('../workers/pdfjsWorker.ts', import.meta.url).href);
@@ -86,9 +85,13 @@ async function extractPagesText(
 /**
  * Map pdfjs/error codes to our standardized error codes.
  */
+type ErrorCode = NonNullable<
+  Extract<ReportWorkerResponse, { type: 'PARSE_ERROR' }>['code']
+>;
+
 function mapErrorCode(
   err: Error,
-): { code: ReportWorkerResponse['code']; message: string } {
+): { code: ErrorCode; message: string } {
   const errName = err.name || err.message || 'UNKNOWN';
 
   if (/password|err/i.test(errName)) {
@@ -129,7 +132,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
   // PARSE_PDF: Load PDF, extract text, produce ParsedReport
   // ---------------------------------------------------
   if (type === 'PARSE_PDF') {
-    const { buffer, fileName, profile } = req;
+    const { buffer, fileName } = req;
 
     // Defensive validation on the worker side (main thread also validates).
     if (!buffer || buffer.byteLength === 0) {
@@ -204,7 +207,7 @@ self.addEventListener('message', async (event: MessageEvent) => {
       // review UI has something to display. The detailed marker matching will
       // be implemented in Task 3 (Plan 03).
 
-      const markers: typeof ParsedMarkerCandidate[] = pagesText
+      const markers: ParsedMarkerCandidate[] = pagesText
         .filter((item) => item.text.length > 0)
         .map((item, idx) => ({
           id: `marker-${requestId}-${item.page || idx}`,

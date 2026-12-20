@@ -19,17 +19,22 @@
     in the left column and values in the right column.
  */
 
-import type {
-  PDFJS,
-  TextItem,
-} from 'pdfjs-dist';
-
 // Tolerance for grouping items into the same line (pixels)
 const LINE_Y_TOLERANCE = 4;
 
 // Minimum space between items on the same line before they are considered
 // separate lines.
 const MIN_ITEM_SPACING = 2;
+
+// Local type for pdfjs-dist text items (pdfjs-dist does not export types)
+type TextItem = {
+  str: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  page?: number;
+};
 
 // Helper: check if two items are on the same baseline (within y-tolerance)
 // and their x-ranges are close enough to be considered one line.
@@ -47,9 +52,6 @@ function itemsOnSameLine(
   const aw = a.width ?? 0;
   const bw = b.width ?? 0;
 
-  // Check horizontal overlap or proximity
-  const left = Math.min(ax, bx);
-  const right = Math.max(ax + aw, bx + bw);
   const centerA = ax + aw / 2;
   const centerB = bx + bw / 2;
 

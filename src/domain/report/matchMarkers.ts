@@ -17,15 +17,11 @@
  * The caller (buildReport) maps these into ParsedMarkerCandidate[].
  */
 
-import type {
-  MarkerEntry,
-  MarkerDictionary,
-} from '../markers/markerDictionary';
-import type {
-  ParsedMarkerCandidate,
-  ReferenceRange,
-  RangeSource,
-} from '../types/report';
+import { findMarker, markerDictionary } from '../markers/markerDictionary';
+import type { ParsedMarkerCandidate } from '../../types/marker';
+import type { ReferenceRange } from '../../types/marker';
+
+type MarkerDictionary = typeof markerDictionary;
 
 // Type for the raw result of matching one line
 type MatchResult =
@@ -33,98 +29,6 @@ type MatchResult =
   | { unparsedLine: string; reason: string; confidence: number };
 
 // ---- Value/range extraction helpers ----
-
-/**
- * Extract a numeric value from a string fragment.
- * Returns the number or null if not found.
- */
-function extractNumericValue(fragment: string): number | null {
-  // Match numbers including decimals, negatives, and ranges like "13-17"
-  // Patterns: "13.5", "-5.7", "13-17", "<200", ">5.7"
-  const superRange = fragment.match(/^(<?\s*|>\s*)\s*([0-9]*\.?[0-9]+)\s*$/);
-  if (superRange) {
-    const op = superRange[1] as '<' | '>' | undefined;
-    const val = parseFloat(superRange[2]);
-    if (isNaN(val)) return null;
-
-    // For strict single-value extraction with a comparator, return the value
-    // and note the operator. Callers can decide how to handle.
-    return val;
-  }
-
-  // Try to extract a range "13-17"
-  const rangeMatch = fragment.match(/^(\d+-(\d+|\d+\.?\d*))\s*$/);
-  if (rangeMatch) {
-    return parseFloat(rangeMatch[1]);
-  }
-
-  // Plain number (int or decimal)
-  const plainNum = fragment.match(/^([0-9]*\.?[0-9]+)\s*$/);
-  if (plainNum) {
-    return parseFloat(plainNum[1]);
-  }
-
-  return null;
-}
-
-/**
- * Extract a unit string from the tail of a fragment.
- * e.g. "13.5 mg/dL" -> "mg/dL", ">5.7" -> ""
- */
-function extractUnitFromFragment(fragment: string): string {
-  // Remove leading < > prefixes first
-  let clean = fragment.replace(/^[<>\s]+/, '').trim();
-
-  // Match unit patterns at the end: word possibly with slash or dash
-  // e.g. "mg/dL", "U/L", "g/dL", "ng/mL", "pg/mL", "%", "fL"
-  const unitMatch = clean.match(
-    /^(.+?)\s*([a-zA-Z\/\\%-]+)\s*$/,
-  );
-
-  if (unitMatch) {
-    const potentialUnit = unitMatch[2].trim();
-    // Whitelist likely units to avoid grabbing stray words
-    const validUnits = [
-      'mg/dL',
-      'mg/dl',
-      'U/L',
-        'iu/L',
-      'g/dL',
-      'g/dl',
-      'pg/mL',
-      'ng/mL',
-      '%',
-      'fL',
-      'pL',
-      'mEq/L',
-      'mmol/L',
-      'copies/mL',
-      'cells/uL',
-    ];
-    const normalized = potentialUnit.toLowerCase();
-    if (
-      validUnits.some((u) => u.toLowerCase() === normalized) ||
-      /^[a-z]\/[a-z]/.test(potentialUnit) ||
-      potentialUnit.endsWith('/L') ||
-      potentialUnit.endsWith('/dL')
-    ) {
-      return potentialUnit;
-    }
-    // If not in whitelist, fall through to return empty
-    return '';
-  }
-
-  // Check if the entire fragment is a known unit-only token
-  const justUnit = clean.toLowerCase().trim();
-  const unitOnly = ['%', 'fL', 'pg/mL', 'ng/mL', 'uIU/mL', 'mg/dL'].includes(
-    justUnit,
-  );
-  if (unitOnly) {
-    return justUnit;
-  }
-
-  return '';
-}
 
 /**
  * Extract a reference range from a fragment.
@@ -202,7 +106,7 @@ function extractReferenceRange(
  */
 export function matchMarkers(
   lines: string[],
-  dictionary: MarkerDictionary,
+  _dictionary: MarkerDictionary,
 ): Array<{
   candidate?: ParsedMarkerCandidate;
   unparsedLine?: string;
@@ -243,7 +147,7 @@ export function matchMarkers(
     // Step 2: Look up the first token in the marker dictionary
     const { canonical, entry } = findMarker(firstToken);
 
-    if (!entry) {
+    if (!entry || !canonical) {
       // Unknown marker - low confidence, flag as unparsed
       results.push({
         unparsedLine: trimmed,
@@ -290,6 +194,7 @@ export function matchMarkers(
             max: undefined,
             unit: undefined,
             text: range.text,
+            source: 'unknown' as const,
           };
         } else if (range.min !== undefined || range.max !== undefined) {
           refRange = {
@@ -297,6 +202,7 @@ export function matchMarkers(
             max: range.max,
             unit: range.unit,
             text: undefined,
+            source: 'standard' as const,
           };
         }
       }

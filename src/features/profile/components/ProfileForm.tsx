@@ -1,74 +1,105 @@
-import { useState } from 'react';
-import { Card } from '@mantine/core';
-import { Alert, TextInput, NumberInput, Select, Button, Divider } from '@mantine/core';
+import { Card, Divider, TextInput, NumberInput, Select, Button, Alert } from '@mantine/core';
+import { DatePickerInput } from '@mantine/dates';
+import { useForm } from '@mantine/form';
+import { zodResolver } from 'mantine-form-zod-resolver';
+import * as z from 'zod';
+import { Info } from 'lucide-react';
 import { useAnalyzerStore } from '../../../store/useAnalyzerStore';
-import { Profile, Sex } from '../../../types/profile';
+import type { Profile, Sex } from '../../../types/profile';
+
+const profileSchema = z.object({
+  name: z.string().optional(),
+  age: z
+    .string()
+    .refine(
+      (val) => {
+        if (!val || val.trim() === '') return true;
+        const n = Number(val);
+        return !isNaN(n) && n >= 0 && n <= 120;
+      },
+      { message: 'Age must be a number between 0 and 120' }
+    )
+    .optional(),
+  sex: z.enum(['male', 'female', 'other', 'prefer_not_to_say']).optional(),
+  reportDate: z.string().optional(),
+});
 
 export default function ProfileForm() {
-  const [values, setValues] = useState({
-    name: '',
-    age: '',
-    sex: '' as Sex,
-    reportDate: '',
-  });
   const { setProfile, setStep, importStatus } = useAnalyzerStore();
 
-  // Inline note when age and sex are both missing
-  const hasAgeAndSex =
-    values.age && values.sex
-      ? false
-      : importStatus !== 'parsing';
+  const form = useForm({
+    initialValues: { name: '', age: '', sex: '', reportDate: '' },
+    validate: zodResolver(profileSchema),
+  });
 
-  const onSubmit = () => {
+  const onSubmit = (
+    values: { name: string; age: string; sex: string; reportDate: string }
+  ) => {
     const profile: Profile = {
       name: values.name || undefined,
       age: values.age ? Number(values.age) : undefined,
-      sex: values.sex || undefined,
+      sex: (values.sex as Sex) || undefined,
       reportDate: values.reportDate || undefined,
     };
     setProfile(profile);
     setStep('upload');
   };
 
+  // Inline note when age and sex are both missing
+  const values = form.values;
+  const hasAgeAndSex = Boolean(values.age && values.sex);
+
   return (
     <Card p="lg" shadow="sm">
-      <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="space-y-4">
-        {hasAgeAndSex || importStatus === 'parsing' ? null : (
-          <Alert color="orange" style={{ marginTop: '0.5rem', fontSize: 'sm' }}>
+      <form onSubmit={form.onSubmit(onSubmit)} className="space-y-4">
+        {!hasAgeAndSex && importStatus !== 'parsing' ? (
+          <Alert
+            color="orange"
+            variant="light"
+            icon={<Info size={18} />}
+            style={{ marginTop: '0.5rem', fontSize: 'sm' }}
+          >
             General adult reference ranges will be used.
           </Alert>
-        )}
+        ) : null}
 
         <TextInput
+          {...form.getInputProps('name')}
           label="Name (optional)"
           placeholder="John Doe"
-          value={values.name}
-          onChange={(e) => setValues({ ...values, name: e.target.value as string })}
         />
 
         <NumberInput
+          {...form.getInputProps('age')}
           label="Age (optional, 0-120)"
           min={0}
           max={120}
-          value={values.age || ''}
-          onChange={(e) => setValues({ ...values, age: e.target.value as string }) }
+          placeholder="Age"
         />
 
         <Select
+          {...form.getInputProps('sex')}
           label="Sex (optional)"
-          value={values.sex || ''}
-          onChange={(e) => setValues({ ...values, sex: e.target.value as Sex }) }
-        >
-          <option value="">Select</option>
-          <option value="male">Male</option>
-          <option value="female">Female</option>
-          <option value="other">Other</option>
-          <option value="prefer_not_to_say">
-            Prefer not to say
-          </option>
-        </Select>
+          data={[
+            { value: 'male', label: 'Male' },
+            { value: 'female', label: 'Female' },
+            { value: 'other', label: 'Other' },
+            { value: 'prefer_not_to_say', label: 'Prefer not to say' },
+          ]}
+          placeholder="Select"
+        />
 
         <Divider />
+
+        <DatePickerInput
+          {...form.getInputProps('reportDate')}
+          label="Report date (optional)"
+          placeholder="Select date"
+          value={values.reportDate ? new Date(values.reportDate) : undefined}
+          onChange={(date: Date | null) => {
+            form.setFieldValue('reportDate', date ? date.toISOString().split('T')[0] : '');
+          }}
+        />
 
         <Button
           type="submit"
@@ -80,5 +111,5 @@ export default function ProfileForm() {
         </Button>
       </form>
     </Card>
-  )
+  );
 }
