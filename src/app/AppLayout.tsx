@@ -9,18 +9,32 @@ import {
   Text,
   ThemeIcon,
 } from '@mantine/core';
-import { Activity, Plus, RotateCcw } from 'lucide-react';
+import { useModals } from '@mantine/modals';
+import { Activity, Plus, RotateCcw, History } from 'lucide-react';
 import { DisclaimerBanner } from '../components/common/DisclaimerBanner';
+import { SavedReportsList } from '../features/history/components/SavedReportsList';
 import { useAnalyzerStore } from '../store/useAnalyzerStore';
 import classes from './AppLayout.module.css';
 
 export function AppLayout({ children }: PropsWithChildren) {
   const step = useAnalyzerStore((state) => state.step);
+  const history = useAnalyzerStore((state) => state.history);
   const resetFlow = useAnalyzerStore((state) => state.resetFlow);
   const startNewAnalysis = useAnalyzerStore((state) => state.startNewAnalysis);
 
   const showStartOver = step !== 'profile';
   const showNewAnalysis = step === 'results';
+  const hasHistory = history.length > 0;
+
+  const modal = useModals();
+
+  const openHistory = () => {
+    modal.openModal({
+      title: 'Saved reports',
+      children: <SavedReportsList onClose={() => modal.closeAll()} />,
+      size: 'xl',
+    });
+  };
 
   return (
     <AppShell header={{ height: 72 }} padding="md">
@@ -95,6 +109,26 @@ export function AppLayout({ children }: PropsWithChildren) {
                   </Button>
                 </>
               ) : null}
+
+              <ActionIcon
+                hiddenFrom="sm"
+                variant="subtle"
+                color={hasHistory ? 'tealAccent' : 'gray'}
+                aria-label="View saved reports"
+                onClick={openHistory}
+              >
+                <History size={18} />
+              </ActionIcon>
+              <Button
+                visibleFrom="sm"
+                variant={hasHistory ? 'teal' : 'outline'}
+                color={hasHistory ? 'teal' : 'gray'}
+                size="sm"
+                leftSection={<History size={16} />}
+                onClick={openHistory}
+              >
+                Saved reports
+              </Button>
             </Group>
           </Group>
         </Container>

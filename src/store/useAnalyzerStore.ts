@@ -5,9 +5,12 @@ import type { AnalysisResult, SavedAnalysis } from '../types/analysis';
 import type { BodyPartId } from '../types/body';
 import {
   createReportWorkerClient,
+  createStorageWorkerClient,
   type ReportWorkerClient,
+  type StorageWorkerClient,
 } from '../services/workerClient';
 import type { ReportWorkerRequest } from '../workers/workerTypes';
+
 
 export type AppStep = 'profile' | 'upload' | 'review' | 'results';
 
@@ -41,6 +44,53 @@ let reportClient: ReportWorkerClient | null = null;
 /** Tracks the in-flight analysis requestId so CANCEL_ANALYZE can target it. */
 let analysisRequestId: string | null = null;
 
+// Lazily created storage client so IndexedDB CRUD stays off the main thread.
+let storageClient: StorageWorkerClient | null = null;
+
+/** Serialization queue for storage operations to avoid concurrent races. */
+let storageBusy = false;
+const storageQueue: Array<{
+  op: () => Promise<void>;
+  resolve: () => void;
+  reject: (err: unknown) => void;
+}> = [];
+
+function getStorageClient(): StorageWorkerClient {
+  if (!storageClient) {
+    const worker = new Worker(
+      new URL('../workers/storageWorker.ts', import.meta.url),
+      { type: 'module' }
+    );
+    storageClient = createStorageWorkerClient(worker);
+  }
+  return storageClient;
+}
+
+async function processStorageQueue() {
+  const next = storageQueue.shift();
+  if (!next) {
+    storageBusy = false;
+    return;
+  }
+  storageBusy = true;
+  try {
+    await next.op();
+    next.resolve();
+  } catch (err) {
+    next.reject(err);
+  } finally {
+    storageBusy = false;
+    processStorageQueue();
+  }
+}
+
+function enqueueStorageOp(op: () => Promise<void>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    storageQueue.push({ op, resolve, reject });
+    if (!storageBusy) processStorageQueue();
+  });
+}
+
 function getReportClient(): ReportWorkerClient {
   if (!reportClient) {
     const worker = new Worker(
@@ -72,6 +122,7 @@ type FlowState = {
   hoveredPartId: BodyPartId | null;
 
   activeReportId: string | null;
+  lastSavedReportId: string | null;
 };
 
 export type AnalyzerStore = FlowState & {
@@ -92,6 +143,7 @@ export type AnalyzerStore = FlowState & {
   openSavedAnalysis(id: string): Promise<void>;
   deleteSavedAnalysis(id: string): Promise<void>;
   clearHistory(): Promise<void>;
+  saveAnalysis(): Promise<void>;
 
   setSelectedMarker(id: string | null): void;
   setSelectedPart(id: BodyPartId | null): void;
@@ -121,13 +173,8 @@ function createCleanFlowState(): FlowState {
     selectedPartId: null,
     hoveredPartId: null,
     activeReportId: null,
+    lastSavedReportId: null,
   };
-}
-
-function warnNotImplemented(action: string): void {
-  if (import.meta.env.DEV) {
-    console.warn(`[AnalyzerStore] ${action}() is scaffolded and wired in a later task.`);
-  }
 }
 
 function cyclePart(current: BodyPartId | null, delta: 1 | -1): BodyPartId {
@@ -293,16 +340,216 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
   },
 
   loadHistory: async () => {
-    warnNotImplemented('loadHistory');
+    const client = getStorageClient();
+    const requestId = client.send({ type: 'LOAD_HISTORY' });
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const unsubscribe = client.onRequest(requestId, (message) => {
+        if (settled) return;
+        if (message.type === 'LOAD_HISTORY_SUCCESS') {
+          settled = true;
+          unsubscribe();
+          set({ history: message.records ?? [] });
+          resolve();
+        } else if (message.type === 'STORAGE_ERROR') {
+          settled = true;
+          unsubscribe();
+          set({ history: [] });
+          reject(new Error(message.error));
+        }
+      });
+      client.onError((info) => {
+        if (info.requestIds.includes(requestId) && !settled) {
+          settled = true;
+          unsubscribe();
+          set({ history: [] });
+          reject(new Error(info.message));
+        }
+      });
+    });
   },
-  openSavedAnalysis: async (_id) => {
-    warnNotImplemented('openSavedAnalysis');
+
+  openSavedAnalysis: async (id) => {
+    const client = getStorageClient();
+    const requestId = client.send({ type: 'LOAD_ANALYSIS', id });
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const unsubscribe = client.onRequest(requestId, (message) => {
+        if (settled) return;
+        if (message.type === 'LOAD_ANALYSIS_SUCCESS') {
+          settled = true;
+          unsubscribe();
+          if (message.record) {
+            set({
+              profile: message.record.profile,
+              confirmedMarkers: message.record.markers,
+              analysis: message.record.analysis,
+              activeReportId: id,
+              lastSavedReportId: id,
+              step: 'results',
+              analysisStatus: 'success',
+              analysisError: null,
+            });
+          }
+          resolve();
+        } else if (message.type === 'STORAGE_ERROR') {
+          settled = true;
+          unsubscribe();
+          reject(new Error(message.error));
+        }
+      });
+      client.onError((info) => {
+        if (info.requestIds.includes(requestId) && !settled) {
+          settled = true;
+          unsubscribe();
+          reject(new Error(info.message));
+        }
+      });
+    });
   },
-  deleteSavedAnalysis: async (_id) => {
-    warnNotImplemented('deleteSavedAnalysis');
+
+  deleteSavedAnalysis: async (id) => {
+    const client = getStorageClient();
+    const requestId = client.send({ type: 'DELETE_ANALYSIS', id });
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const unsubscribe = client.onRequest(requestId, (message) => {
+        if (settled) return;
+        if (message.type === 'DELETE_ANALYSIS_SUCCESS') {
+          settled = true;
+          unsubscribe();
+          set((state) => ({
+            history: state.history.filter((h) => h.id !== id),
+            activeReportId:
+              state.activeReportId === id ? null : state.activeReportId,
+            lastSavedReportId:
+              state.lastSavedReportId === id
+                ? null
+                : state.lastSavedReportId,
+          }));
+          resolve();
+        } else if (message.type === 'STORAGE_ERROR') {
+          settled = true;
+          unsubscribe();
+          reject(new Error(message.error));
+        }
+      });
+      client.onError((info) => {
+        if (info.requestIds.includes(requestId) && !settled) {
+          settled = true;
+          unsubscribe();
+          reject(new Error(info.message));
+        }
+      });
+    });
   },
+
   clearHistory: async () => {
-    warnNotImplemented('clearHistory');
+    const client = getStorageClient();
+    const requestId = client.send({ type: 'CLEAR_DATA' });
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const unsubscribe = client.onRequest(requestId, (message) => {
+        if (settled) return;
+        if (message.type === 'CLEAR_DATA_SUCCESS') {
+          settled = true;
+          unsubscribe();
+          set({ history: [], activeReportId: null, lastSavedReportId: null });
+          resolve();
+        } else if (message.type === 'STORAGE_ERROR') {
+          settled = true;
+          unsubscribe();
+          reject(new Error(message.error));
+        }
+      });
+      client.onError((info) => {
+        if (info.requestIds.includes(requestId) && !settled) {
+          settled = true;
+          unsubscribe();
+          reject(new Error(info.message));
+        }
+      });
+    });
+  },
+
+  /** Persist the current analysis to IndexedDB via the storage worker. */
+  saveAnalysis: async () => {
+    const {
+      analysis,
+      profile,
+      confirmedMarkers,
+      parsedReport,
+      activeReportId,
+      lastSavedReportId,
+    } = get();
+    if (!analysis) return;
+
+    // Don't re-save the same analysis twice.
+    if (
+      activeReportId &&
+      lastSavedReportId === activeReportId &&
+      get().saveStatus !== 'error'
+    ) {
+      return;
+    }
+
+    set({ saveStatus: 'saving' });
+
+    const record: SavedAnalysis = {
+      id: activeReportId || crypto.randomUUID(),
+      createdAt:
+        get().history.find((h) => h.id === activeReportId)?.createdAt ||
+        new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      profile: profile ?? {},
+      reportMeta: {
+        fileName: parsedReport?.sourceMeta.fileName,
+        reportDate: profile?.reportDate,
+        source: parsedReport?.sourceMeta.source ?? 'sample',
+      },
+      markers: confirmedMarkers,
+      analysis,
+    };
+
+    await enqueueStorageOp(async () => {
+      const client = getStorageClient();
+      const requestId = client.send({ type: 'SAVE_ANALYSIS', record });
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const unsubscribe = client.onRequest(requestId, (message) => {
+          if (settled) return;
+          if (message.type === 'SAVE_ANALYSIS_SUCCESS') {
+            settled = true;
+            unsubscribe();
+            set((state) => ({
+              saveStatus: 'saved',
+              lastSavedReportId: message.id,
+              activeReportId: message.id,
+              history: state.history.some((h) => h.id === message.id)
+                ? state.history
+                : [
+                    ...state.history,
+                    { ...record, id: message.id },
+                  ],
+            }));
+            resolve();
+          } else if (message.type === 'STORAGE_ERROR') {
+            settled = true;
+            unsubscribe();
+            set({ saveStatus: 'error' });
+            reject(new Error(message.error));
+          }
+        });
+        client.onError((info) => {
+          if (info.requestIds.includes(requestId) && !settled) {
+            settled = true;
+            unsubscribe();
+            set({ saveStatus: 'error' });
+            reject(new Error(info.message));
+          }
+        });
+      });
+    });
   },
 
   setSelectedMarker: (id) => set({ selectedMarkerId: id }),

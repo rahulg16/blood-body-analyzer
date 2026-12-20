@@ -1,7 +1,8 @@
-import { Component, type ErrorInfo, type PropsWithChildren } from 'react';
+import { Component, type ErrorInfo, type PropsWithChildren, useEffect } from 'react';
 import { Center, Container, Stack, Group, Text, Title, Button, Card } from '@mantine/core';
 import { Activity } from 'lucide-react';
 import { useMediaQuery } from '@mantine/hooks';
+import { showNotification } from '@mantine/notifications';
 import { AppProviders } from './app/providers';
 import { AppLayout } from './app/AppLayout';
 import { EmptyState } from './components/common/EmptyState';
@@ -68,6 +69,45 @@ function StepContent() {
   const selectedMarkerId = useAnalyzerStore((state) => state.selectedMarkerId);
 
   const isMobile = useMediaQuery('(max-width: 767px)') ?? false;
+
+  // Auto-save trigger: once after analysis is confirmed/generated.
+  const saveAnalysis = useAnalyzerStore((state) => state.saveAnalysis);
+  const saveStatus = useAnalyzerStore((state) => state.saveStatus);
+  const loadHistory = useAnalyzerStore((state) => state.loadHistory);
+
+  // Load saved history on app start (non-blocking — failures don't block the UI).
+  useEffect(() => {
+    void loadHistory().catch(() => {
+      // Storage unavailable — history stays empty, UI still works.
+    });
+  }, [loadHistory]);
+
+  useEffect(() => {
+    if (analysisStatus === 'success' && analysis && saveStatus === 'idle') {
+      saveAnalysis().catch(() => {
+        // Save errors are surfaced via saveStatus -> notification below.
+      });
+    }
+  }, [analysisStatus, analysis, saveStatus, saveAnalysis]);
+
+  useEffect(() => {
+    if (saveStatus === 'saved') {
+      showNotification({
+        title: 'Saved locally',
+        message: 'Your analysis has been saved on this device.',
+        color: 'teal',
+        autoClose: 3000,
+      });
+    } else if (saveStatus === 'error') {
+      showNotification({
+        title: 'Save failed',
+        message:
+          'Could not save this analysis locally. You can still view it now, but it will not persist after reload.',
+        color: 'red',
+        autoClose: 5000,
+      });
+    }
+  }, [saveStatus]);
 
   switch (step) {
     case 'profile':
