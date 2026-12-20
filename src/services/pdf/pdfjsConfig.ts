@@ -1,10 +1,21 @@
 /**
  * PDF.js configuration isolated for Vite compatibility.
  *
+ * IMPORTANT — pdfjs-dist v4 API (prevents "Cannot set properties of undefined"):
+ *   - pdfjs-dist v4 exports `GlobalWorkerOptions`, NOT `PDFJS`.
+ *   - Set `GlobalWorkerOptions.workerSrc = <url>` BEFORE calling `getDocument()`.
+ *   - Do NOT use `PDFJS.workerSrc` (that was pdfjs-dist v2/v3).
+ *
+ * Worker resolution:
+ *   - `getPdfjsWorkerUrl()` imports `pdfjs-dist/build/pdf.worker.mjs` with Vite's
+ *     `?worker` suffix, which returns a URL to the bundled worker script.
+ *   - This URL is passed directly to pdfjs-dist's `GlobalWorkerOptions.workerSrc`,
+ *     which pdfjs-dist uses with `new Worker(workerSrc)`.
+ *   - All callers (reportWorker.ts, extractPdfText.ts) use this single helper so
+ *     the worker path is defined in exactly one place.
+ *
  * Key decisions:
- * - Use the ESM build via dynamic import or the bundled UMD build.
- * - Suppress default worker script; we use Vite's module worker syntax.
- * - Configure `findWorker` to use Vite's `new URL(..., import.meta.url)` pattern.
+ * - Use the ESM build via dynamic import.
  * - Keep all pdfjs config in one place so later changes (version bumps, worker
  *   resolution) are localized.
  */
@@ -16,19 +27,18 @@
 
 /**
  * Resolve the pdfjs-worker URL for Vite module workers.
- * Vite resolves `new URL('../worker/worker.ts', import.meta.url)` inside
- * a module worker (type="module") correctly — the relative URL is resolved
- * from the worker's own module context.
  *
- * We expose this so the reportWorker can import it without circling back
- * through the main thread.
+ * Returns a string URL to pdfjs-dist's built-in worker script
+ * (pdf.worker.mjs). pdfjs-dist uses this with `new Worker(workerSrc)`.
+ *
+ * Path resolved from this module's context (src/services/pdf/pdfjsConfig.ts)
+ * up to the project root's node_modules.
  */
 export function getPdfjsWorkerUrl(): string {
-  // The reportWorker lives in src/workers/reportWorker.ts.
-  // The pdfjs worker is at src/workers/pdfjsWorker.ts (we create a tiny
-  // wrapper that just delegates to pdfjs-dist's built-in worker path).
-  // Using a relative URL from this module's context.
-  return new URL('../workers/pdfjsWorker.ts', import.meta.url).href;
+  return new URL(
+    '../../node_modules/pdfjs-dist/build/pdf.worker.mjs',
+    import.meta.url
+  ).href;
 }
 
 /**
@@ -44,27 +54,26 @@ export const PDFJS_CONFIG = {
   isRangeEnabled: true,
   removeCombinedFonts: true,
   removeUnknownFontCID: true,
-  // The worker script url is set dynamically by the consumer (reportWorker)
-  // via PDFJS.workerSrc. We set it here so every page uses the same source.
-  // The value is overwritten at runtime after import.
+  // The worker script url is set dynamically by the consumer (reportWorker,
+  // extractPdfText) via GlobalWorkerOptions.workerSrc. We set it here so every
+  // page uses the same source.
 } as const;
 
 /**
  * Lazy-initialise pdfjs-dist once the module is imported.
- * Returns the loaded `PDFJS` namespace so callers can configure `workerSrc`.
+ * Returns the loaded module so callers can call getDocument().
+ *
+ * IMPORTANT: Uses GlobalWorkerOptions.workerSrc (pdfjs-dist v4 API), NOT
+ * PDFJS.workerSrc (removed in v4).
  */
 export async function initializePdfjs(): Promise<typeof import('pdfjs-dist')> {
-  // Import pdfjs-dist eagerly enough for the config to take effect, but
-  // avoid a top-level import that would block the main thread or cause
+  // Avoid a top-level import that would block the main thread or cause
   // bundler issues with the worker build.
   const pdfjsModule = await import('pdfjs-dist');
 
-  // Configure the worker source from our helper — this ensures the
-  // correct Vite-resolved module worker script is used.
-  // pdfjs-dist types may not expose `workerSrc` setter directly, but the
-  // runtime does accept it.
-  // @ts-expect-error — pdfjs runtime property
-  pdfjsModule.PDFJS.workerSrc = getPdfjsWorkerUrl();
+  // Configure the worker source via GlobalWorkerOptions (pdfjs-dist v4).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (pdfjsModule as any).GlobalWorkerOptions.workerSrc = getPdfjsWorkerUrl();
 
   return pdfjsModule;
 }

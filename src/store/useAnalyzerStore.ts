@@ -4,12 +4,10 @@ import type { ParsedReport, ConfirmedMarker } from '../types/report';
 import type { AnalysisResult, SavedAnalysis } from '../types/analysis';
 import type { BodyPartId } from '../types/body';
 import {
-  createReportWorkerClient,
   createStorageWorkerClient,
-  type ReportWorkerClient,
   type StorageWorkerClient,
 } from '../services/workerClient';
-import type { ReportWorkerRequest } from '../workers/workerTypes';
+import { extractPdfFile } from '../services/pdf/extractPdfMain';
 
 
 export type AppStep = 'profile' | 'upload' | 'review' | 'results';
@@ -36,13 +34,6 @@ export const BODY_PART_NAV_ORDER: readonly BodyPartId[] = [
 
 // Maximum file size for PDF uploads (10 MB).
 const MAX_PDF_SIZE = 10 * 1024 * 1024;
-
-// Lazily created worker + client so parsing stays off the main thread.
-let reportWorker: Worker | null = null;
-let reportClient: ReportWorkerClient | null = null;
-
-/** Tracks the in-flight analysis requestId so CANCEL_ANALYZE can target it. */
-let analysisRequestId: string | null = null;
 
 // Lazily created storage client so IndexedDB CRUD stays off the main thread.
 let storageClient: StorageWorkerClient | null = null;
@@ -89,18 +80,6 @@ function enqueueStorageOp(op: () => Promise<void>): Promise<void> {
     storageQueue.push({ op, resolve, reject });
     if (!storageBusy) processStorageQueue();
   });
-}
-
-function getReportClient(): ReportWorkerClient {
-  if (!reportClient) {
-    const worker = new Worker(
-      new URL('../workers/reportWorker.ts', import.meta.url),
-      { type: 'module' }
-    );
-    reportWorker = worker;
-    reportClient = createReportWorkerClient(worker);
-  }
-  return reportClient;
 }
 
 type FlowState = {
@@ -189,65 +168,6 @@ function cyclePart(current: BodyPartId | null, delta: 1 | -1): BodyPartId {
   return BODY_PART_NAV_ORDER[nextIndex];
 }
 
-/** Input shapes for parse requests (requestId added by the client). */
-type ParseRequestInput =
-  | Omit<Extract<ReportWorkerRequest, { type: 'PARSE_PDF' }>, 'requestId'>
-  | Omit<Extract<ReportWorkerRequest, { type: 'PARSE_SAMPLE' }>, 'requestId'>;
-
-/**
- * Run a single worker request and resolve/reject when a terminal response
- * arrives for that requestId. Progress messages update store state.
- */
-function runParseRequest(
-  set: (partial: Partial<FlowState>) => void,
-  client: ReportWorkerClient,
-  input: ParseRequestInput,
-  transfer?: Transferable[]
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const requestId = client.send(input, transfer);
-    let settled = false;
-
-    const unsubscribe = client.onRequest(requestId, (message) => {
-      if (settled) return;
-
-      if (message.type === 'PARSE_PROGRESS') {
-        set({
-          parseProgress: {
-            page: message.page,
-            totalPages: message.totalPages,
-            stage: message.stage,
-          },
-        });
-      } else if (message.type === 'PARSE_SUCCESS') {
-        settled = true;
-        unsubscribe();
-        set({
-          parsedReport: message.report,
-          importStatus: 'success',
-          step: 'review',
-          parseProgress: null,
-        });
-        resolve();
-      } else if (message.type === 'PARSE_ERROR') {
-        settled = true;
-        unsubscribe();
-        set({ importStatus: 'error', parseProgress: null });
-        reject(new Error(message.error));
-      }
-    });
-
-    client.onError((info) => {
-      if (info.requestIds.includes(requestId) && !settled) {
-        settled = true;
-        unsubscribe();
-        set({ importStatus: 'error', parseProgress: null });
-        reject(new Error(info.message));
-      }
-    });
-  });
-}
-
 export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
   ...createCleanFlowState(),
   history: [],
@@ -256,7 +176,7 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
   setStep: (step) => set({ step }),
 
   startPdfImport: async (file) => {
-    // ---- Main-thread validation before worker dispatch ----
+    // ---- Main-thread validation before extraction ----
     const lowerName = file.name.toLowerCase();
     if (!lowerName.endsWith('.pdf')) {
       set({ importStatus: 'error' });
@@ -269,74 +189,87 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
 
     set({ importStatus: 'parsing', parseProgress: null, parsedReport: null });
 
-    const client = getReportClient();
-    const arrayBuffer = await file.arrayBuffer();
+    try {
+      const result = await extractPdfFile(file, {
+        onProgress: (page, totalPages, stage) => {
+          set({
+            parseProgress: { page, totalPages, stage },
+          });
+        },
+        onWarning: () => {
+          // Surface warnings but don't fail the import
+          set({ importStatus: 'parsing' }); // keep parsing state
+        },
+      });
 
-    await runParseRequest(
-      set,
-      client,
-      { type: 'PARSE_PDF', buffer: arrayBuffer, fileName: file.name },
-      [arrayBuffer]
-    );
+      if (result.ok) {
+        set({
+          parsedReport: result.report,
+          importStatus: 'success',
+          parseProgress: null,
+          step: 'review',
+        });
+      } else {
+        set({
+          importStatus: 'error',
+          parseProgress: null,
+        });
+      }
+    } catch (err) {
+      set({
+        importStatus: 'error',
+        parseProgress: null,
+      });
+    }
   },
 
   loadSampleReport: async () => {
     set({ importStatus: 'parsing', parseProgress: null, parsedReport: null });
 
-    const client = getReportClient();
-    await runParseRequest(set, client, { type: 'PARSE_SAMPLE' });
+    try {
+      const { createSampleParsedReport } = await import('../data/sampleReport');
+      const report = createSampleParsedReport();
+      set({
+        parsedReport: report,
+        importStatus: 'success',
+        parseProgress: null,
+        step: 'review',
+      });
+    } catch (err) {
+      set({
+        importStatus: 'error',
+        parseProgress: null,
+      });
+    }
   },
 
   cancelPdfImport: () => {
     set({ importStatus: 'idle', parseProgress: null, parsedReport: null });
-    if (reportWorker) {
-      reportWorker.terminate();
-      reportWorker = null;
-      reportClient = null;
-    }
   },
 
   /** Clear an import error so the user can drop a new file or retry. */
   clearImportError: () => set({ importStatus: 'idle' }),
 
   confirmReviewedMarkers: async (markers) => {
-    const client = getReportClient();
     // Stash the confirmed markers and mark analysis as in flight.
     set({ confirmedMarkers: markers, analysisStatus: 'analyzing', analysisError: null });
 
-    const requestId = client.send({
-      type: 'ANALYZE_REPORT',
-      markers,
-      profile: get().profile ?? {},
-    });
-    analysisRequestId = requestId;
-
-    const unsubscribe = client.onRequest(requestId, (message) => {
-      if (message.type === 'ANALYZE_SUCCESS') {
-        unsubscribe();
-        analysisRequestId = null;
-        set({
-          analysis: message.analysis,
-          analysisStatus: 'success',
-          step: 'results',
-        });
-      } else if (message.type === 'ANALYZE_ERROR') {
-        unsubscribe();
-        analysisRequestId = null;
-        set({ analysisStatus: 'error', analysisError: message.error });
-      }
-    });
+    try {
+      const { analyzeReport } = await import('../domain/analysis/analyzeReport');
+      const analysis = analyzeReport(markers, get().profile ?? null);
+      set({
+        analysis,
+        analysisStatus: 'success',
+        step: 'results',
+      });
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      set({ analysisStatus: 'error', analysisError: errorMsg });
+    }
   },
 
   cancelAnalysis: () => {
     set({ analysisStatus: 'idle', analysisError: null });
-    if (reportClient && analysisRequestId) {
-      reportClient.send({
-        type: 'CANCEL_ANALYZE',
-        targetRequestId: analysisRequestId,
-      });
-      analysisRequestId = null;
-    }
   },
 
   loadHistory: async () => {

@@ -27,8 +27,8 @@ import { analyzeReport } from '../domain/analysis/analyzeReport';
 import { getPdfjsWorkerUrl } from '../services/pdf/pdfjsConfig';
 
 // Initialise pdfjs-dist once on first message.
-// We set PDFJS.workerSrc via getPdfjsWorkerUrl() which resolves to the Vite
-// module worker wrapper at src/workers/pdfjsWorker.ts.
+// We set GlobalWorkerOptions.workerSrc via getPdfjsWorkerUrl() which resolves
+// to the Vite module worker wrapper at src/workers/pdfjsWorker.ts.
 let pdfjsInitialized = false;
 
 // Tracks the in-flight request so CANCEL_PARSE can target it.
@@ -39,7 +39,9 @@ async function ensurePdfjsInitialized() {
   pdfjsInitialized = true;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfjs: any = await import('pdfjs-dist');
-  pdfjs.PDFJS.workerSrc = getPdfjsWorkerUrl();
+  pdfjs.GlobalWorkerOptions.workerSrc = getPdfjsWorkerUrl();
+  // eslint-disable-next-line no-console
+  console.log('[reportWorker] pdfjs-dist initialized, workerSrc =', getPdfjsWorkerUrl());
 }
 
 type TextItem = {
@@ -111,8 +113,10 @@ async function handleParsePdf(
   await ensurePdfjsInitialized();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfjs: any = await import('pdfjs-dist');
-  const pdf = await pdfjs.PDFJS.getDocument({ data: buffer }).promise;
+  const pdf = await pdfjs.getDocument({ data: buffer }).promise;
   const totalPages = pdf.numPages;
+  // eslint-disable-next-line no-console
+  console.log(`[reportWorker] PDF loaded: ${fileName}, ${totalPages} pages, requestId=${requestId}`);
 
   // Collect raw text items per page (position info retained for domain layer).
   const pagesText: Array<{ items: TextItem[]; page: number }> = [];
@@ -295,11 +299,16 @@ self.addEventListener('message', (event: MessageEvent) => {
     !('type' in data) ||
     typeof (data as any).requestId !== 'string'
   ) {
+    // eslint-disable-next-line no-console
+    console.warn('[reportWorker] ignoring malformed message');
     return; // ignore malformed messages
   }
 
   const req = data as ReportWorkerRequest;
-  const { type } = req;
+  const { type, requestId } = req;
+
+  // eslint-disable-next-line no-console
+  console.log(`[reportWorker] received request type="${type}" requestId=${requestId}`);
 
   // Dispatch by request type.
   // We use an async IIFE so we can `await` inside handlers.
@@ -309,21 +318,39 @@ self.addEventListener('message', (event: MessageEvent) => {
         case 'PARSE_PDF':
           await handleParsePdf(
             req as Extract<ReportWorkerRequest, { type: 'PARSE_PDF' }>,
-            (msg) => self.postMessage(msg as ReportWorkerResponse)
+            (msg) => {
+              // eslint-disable-next-line no-console
+              console.log(
+                `[reportWorker] responding type="${msg.type}" requestId=${requestId}`
+              );
+              self.postMessage(msg as ReportWorkerResponse);
+            }
           );
           break;
 
         case 'PARSE_SAMPLE':
           await handleParseSample(
             req as Extract<ReportWorkerRequest, { type: 'PARSE_SAMPLE' }>,
-            (msg) => self.postMessage(msg as ReportWorkerResponse)
+            (msg) => {
+              // eslint-disable-next-line no-console
+              console.log(
+                `[reportWorker] responding type="${msg.type}" requestId=${requestId}`
+              );
+              self.postMessage(msg as ReportWorkerResponse);
+            }
           );
           break;
 
         case 'CANCEL_PARSE':
           handleCancelParse(
             req as Extract<ReportWorkerRequest, { type: 'CANCEL_PARSE' }>,
-            (msg) => self.postMessage(msg as ReportWorkerResponse)
+            (msg) => {
+              // eslint-disable-next-line no-console
+              console.log(
+                `[reportWorker] responding type="${msg.type}" requestId=${requestId}`
+              );
+              self.postMessage(msg as ReportWorkerResponse);
+            }
           );
           break;
 
@@ -336,14 +363,26 @@ self.addEventListener('message', (event: MessageEvent) => {
         case 'ANALYZE_REPORT':
           await handleAnalyzeReport(
             req as Extract<ReportWorkerRequest, { type: 'ANALYZE_REPORT' }>,
-            (msg) => self.postMessage(msg as ReportWorkerResponse)
+            (msg) => {
+              // eslint-disable-next-line no-console
+              console.log(
+                `[reportWorker] responding type="${msg.type}" requestId=${requestId}`
+              );
+              self.postMessage(msg as ReportWorkerResponse);
+            }
           );
           break;
 
         case 'CANCEL_ANALYZE':
           handleCancelAnalyze(
             req as Extract<ReportWorkerRequest, { type: 'CANCEL_ANALYZE' }>,
-            (msg) => self.postMessage(msg as ReportWorkerResponse)
+            (msg) => {
+              // eslint-disable-next-line no-console
+              console.log(
+                `[reportWorker] responding type="${msg.type}" requestId=${requestId}`
+              );
+              self.postMessage(msg as ReportWorkerResponse);
+            }
           );
           break;
 
@@ -358,6 +397,8 @@ self.addEventListener('message', (event: MessageEvent) => {
       // doesn't hang waiting forever.
       const errorMsg = err instanceof Error ? err.message : String(err);
       const reqId = (data as any).requestId as string | undefined;
+      // eslint-disable-next-line no-console
+      console.error(`[reportWorker] crash handling type="${type}" requestId=${reqId}:`, errorMsg);
       if (reqId) {
         currentRequestId = null;
         self.postMessage({

@@ -47,11 +47,13 @@ async function extractPagesText(
 ): Promise<{ pagesText: TextItem[]; hasExtractableText: boolean }> {
   // Lazy-initialise pdfjs-dist and set the worker source.
   const pdfjs: any = await import('pdfjs-dist');
-  pdfjs.PDFJS.workerSrc = (typeof getPdfjsWorkerUrl === 'function'
+  pdfjs.GlobalWorkerOptions.workerSrc = (typeof getPdfjsWorkerUrl === 'function'
     ? getPdfjsWorkerUrl()
     : new URL('../workers/pdfjsWorker.ts', import.meta.url).href);
+  // eslint-disable-next-line no-console
+  console.log('[extractPdfText] pdfjs-dist initialized, workerSrc =', pdfjs.GlobalWorkerOptions.workerSrc);
 
-  const pdf = await pdfjs.PDFJS.getDocument({ data: pdfBuffer }).promise;
+  const pdf = await pdfjs.getDocument({ data: pdfBuffer }).promise;
   const totalPages = pdf.numPages;
   const pagesText: TextItem[] = [];
 
