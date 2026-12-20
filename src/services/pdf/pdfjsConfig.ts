@@ -36,7 +36,7 @@
  */
 export function getPdfjsWorkerUrl(): string {
   return new URL(
-    '../../node_modules/pdfjs-dist/build/pdf.worker.mjs',
+    '../../../node_modules/pdfjs-dist/build/pdf.worker.mjs',
     import.meta.url
   ).href;
 }
