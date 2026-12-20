@@ -31,3 +31,7 @@ dist-ssr
 
 # Agent reports (implementation task reports, not committed)
 .agent-reports/
+
+# Playwright test results
+test-results/
+playwright-report/
