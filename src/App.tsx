@@ -5,6 +5,8 @@ import { AppProviders } from './app/providers';
 import { AppLayout } from './app/AppLayout';
 import { EmptyState } from './components/common/EmptyState';
 import { ErrorState } from './components/common/ErrorState';
+import ProfileForm from './features/profile/components/ProfileForm';
+import ProfileSummary from './features/profile/components/ProfileSummary';
 import { useAnalyzerStore } from './store/useAnalyzerStore';
 
 type BoundaryState = { error: Error | null };
@@ -41,62 +43,19 @@ class AppErrorBoundary extends Component<PropsWithChildren, BoundaryState> {
   }
 }
 
-function ProfileStep() {
-  const setProfile = useAnalyzerStore((state) => state.setProfile);
-  const setStep = useAnalyzerStore((state) => state.setStep);
-
-  return (
-    <Stack gap="lg">
-      <Stack gap="xs">
-        <Badge variant="outline" color="tealAccent" w="fit-content">
-          Educational tool
-        </Badge>
-        <Title order={1} fz={{ base: 28, sm: 36 }} lh={1.15} maw={860}>
-          Understand your blood report in plain language.
-        </Title>
-        <Text c="dimmed" size="lg" maw={760}>
-          Share a few basics, then add a report. Everything stays on this device.
-        </Text>
-      </Stack>
-
-      <Card>
-        <Stack gap="sm">
-          <Group gap="sm">
-            <Badge variant="light" color="slate">
-              Task 2 scaffold
-            </Badge>
-          </Group>
-          <Text fw={600}>Profile intake is next</Text>
-          <Text size="sm" c="dimmed">
-            The validated profile form is built in the next task. This placeholder lets the
-            flow state, header actions, and shared fallback views be verified now.
-          </Text>
-          <Button
-            mt="xs"
-            w="fit-content"
-            rightSection={<ArrowRight size={16} />}
-            onClick={() => {
-              setProfile({});
-              setStep('upload');
-            }}
-          >
-            Continue to upload (placeholder)
-          </Button>
-        </Stack>
-      </Card>
-    </Stack>
-  );
-}
-
 function StepContent() {
   const step = useAnalyzerStore((state) => state.step);
+  const profile = useAnalyzerStore((state) => state.profile);
   const resetFlow = useAnalyzerStore((state) => state.resetFlow);
   const startNewAnalysis = useAnalyzerStore((state) => state.startNewAnalysis);
 
   switch (step) {
     case 'profile':
-      return <ProfileStep />;
+      return <ProfileForm />;
     case 'upload':
+      if (profile) {
+        return <ProfileSummary />;
+      }
       return (
         <EmptyState
           icon={<FileText size={24} />}
