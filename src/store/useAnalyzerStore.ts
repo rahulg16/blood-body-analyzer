@@ -7,7 +7,7 @@ import {
   createReportWorkerClient,
   type ReportWorkerClient,
 } from '../services/workerClient';
-import type { ReportWorkerRequest, ReportWorkerResponse } from '../workers/workerTypes';
+import type { ReportWorkerRequest } from '../workers/workerTypes';
 
 export type AppStep = 'profile' | 'upload' | 'review' | 'results';
 
@@ -135,6 +135,11 @@ function cyclePart(current: BodyPartId | null, delta: 1 | -1): BodyPartId {
   return BODY_PART_NAV_ORDER[nextIndex];
 }
 
+/** Input shapes for parse requests (requestId added by the client). */
+type ParseRequestInput =
+  | Omit<Extract<ReportWorkerRequest, { type: 'PARSE_PDF' }>, 'requestId'>
+  | Omit<Extract<ReportWorkerRequest, { type: 'PARSE_SAMPLE' }>, 'requestId'>;
+
 /**
  * Run a single worker request and resolve/reject when a terminal response
  * arrives for that requestId. Progress messages update store state.
@@ -142,7 +147,7 @@ function cyclePart(current: BodyPartId | null, delta: 1 | -1): BodyPartId {
 function runParseRequest(
   set: (partial: Partial<FlowState>) => void,
   client: ReportWorkerClient,
-  input: Omit<ReportWorkerRequest, 'requestId'>,
+  input: ParseRequestInput,
   transfer?: Transferable[]
 ): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -236,6 +241,9 @@ export const useAnalyzerStore = create<AnalyzerStore>((set) => ({
       reportClient = null;
     }
   },
+
+  /** Clear an import error so the user can drop a new file or retry. */
+  clearImportError: () => set({ importStatus: 'idle' }),
 
   confirmReviewedMarkers: async (_markers) => {
     warnNotImplemented('confirmReviewedMarkers');

@@ -1,12 +1,12 @@
 import { Component, type ErrorInfo, type PropsWithChildren } from 'react';
 import { Center } from '@mantine/core';
-import { Activity, FileText, ListChecks } from 'lucide-react';
+import { Activity, ListChecks } from 'lucide-react';
 import { AppProviders } from './app/providers';
 import { AppLayout } from './app/AppLayout';
 import { EmptyState } from './components/common/EmptyState';
 import { ErrorState } from './components/common/ErrorState';
 import ProfileForm from './features/profile/components/ProfileForm';
-import ProfileSummary from './features/profile/components/ProfileSummary';
+import { PdfUploadDropzone } from './features/upload/components/PdfUploadDropzone';
 import { useAnalyzerStore } from './store/useAnalyzerStore';
 
 type BoundaryState = { error: Error | null };
@@ -45,7 +45,6 @@ class AppErrorBoundary extends Component<PropsWithChildren, BoundaryState> {
 
 function StepContent() {
   const step = useAnalyzerStore((state) => state.step);
-  const profile = useAnalyzerStore((state) => state.profile);
   const resetFlow = useAnalyzerStore((state) => state.resetFlow);
   const startNewAnalysis = useAnalyzerStore((state) => state.startNewAnalysis);
 
@@ -53,18 +52,7 @@ function StepContent() {
     case 'profile':
       return <ProfileForm />;
     case 'upload':
-      if (profile) {
-        return <ProfileSummary />;
-      }
-      return (
-        <EmptyState
-          icon={<FileText size={24} />}
-          title="Upload your report"
-          description="PDF dropzone and worker-based text extraction are added in a later task."
-          actionLabel="Start over"
-          onAction={resetFlow}
-        />
-      );
+      return <PdfUploadDropzone />;
     case 'review':
       return (
         <EmptyState

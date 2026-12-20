@@ -18,13 +18,11 @@ import type {
   ReportWorkerRequest,
   ReportWorkerResponse,
 } from './workerTypes';
-import type { ParsedMarkerCandidate } from '../types/marker';
-import type { ReconstructedLine } from '../../domain/report/parsePdfText';
-import { parsePdfTextPages } from '../../domain/report/parsePdfText';
-import { matchMarkers } from '../../domain/report/matchMarkers';
-import { buildReport } from '../../domain/report/buildReport';
-import { markerDictionary } from '../../domain/markers/markerDictionary';
-import { createSampleParsedReport } from '../../data/sampleReport';
+import { parsePdfTextPages } from '../domain/report/parsePdfText';
+import { matchMarkers } from '../domain/report/matchMarkers';
+import { buildReport } from '../domain/report/buildReport';
+import { markerDictionary } from '../domain/markers/markerDictionary';
+import { createSampleParsedReport } from '../data/sampleReport';
 
 // Initialise pdfjs-dist once on first message.
 // We set PDFJS.workerSrc to the pdfjs-dist worker script located in node_modules.
@@ -181,11 +179,11 @@ async function handleParsePdf(
     }
   }
 
-  report.markers.forEach((m: ParsedMarkerCandidate) => {
+  for (const m of report.markers) {
     if (m.rawLine && linePageMap.has(m.rawLine)) {
       m.page = linePageMap.get(m.rawLine);
     }
-  });
+  }
 
   // ---- Return success with the parsed report ----
   send({
@@ -222,14 +220,14 @@ async function handleParseSample(
  * Handle a CANCEL_PARSE request: signal cancellation for the target request.
  */
 function handleCancelParse(
-  req: Extract<ReportWorkerRequest, { type: 'CANCEL_PARSE' }>,
+  _req: Extract<ReportWorkerRequest, { type: 'CANCEL_PARSE' }>,
   send: (msg: ReportWorkerResponse) => void,
 ) {
-  const { targetRequestId } = req;
+  const { targetRequestId } = _req;
   if (currentRequestId && currentRequestId === targetRequestId) {
     send({
       type: 'PARSE_ERROR',
-      requestId: req.requestId,
+      requestId: _req.requestId,
       error: 'Parse cancelled by user.',
       code: 'CANCELED',
     } as ReportWorkerResponse);
@@ -256,7 +254,7 @@ self.addEventListener('message', (event: MessageEvent) => {
   }
 
   const req = data as ReportWorkerRequest;
-  const { type, requestId } = req;
+  const { type } = req;
 
   // Dispatch by request type.
   // We use an async IIFE so we can `await` inside handlers.
@@ -314,6 +312,7 @@ self.addEventListener('message', (event: MessageEvent) => {
           code: 'UNKNOWN',
         } as ReportWorkerResponse);
       }
+      currentRequestId = null;
     }
   })();
 });
