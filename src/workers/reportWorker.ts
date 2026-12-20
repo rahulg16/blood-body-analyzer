@@ -14,7 +14,7 @@
  * - Stale responses ignored via requestId comparison.
  */
 
-import type {
+import {
   ReportWorkerRequest,
   ReportWorkerResponse,
 } from './workerTypes';
@@ -24,11 +24,11 @@ import { buildReport } from '../domain/report/buildReport';
 import { markerDictionary } from '../domain/markers/markerDictionary';
 import { createSampleParsedReport } from '../data/sampleReport';
 import { analyzeReport } from '../domain/analysis/analyzeReport';
+import { getPdfjsWorkerUrl } from '../services/pdf/pdfjsConfig';
 
 // Initialise pdfjs-dist once on first message.
-// We set PDFJS.workerSrc to the pdfjs-dist worker script located in node_modules.
-// In a Vite module worker, import.meta.url resolves to the worker's own URL,
-// so ../node_modules/ resolves correctly to the project root.
+// We set PDFJS.workerSrc via getPdfjsWorkerUrl() which resolves to the Vite
+// module worker wrapper at src/workers/pdfjsWorker.ts.
 let pdfjsInitialized = false;
 
 // Tracks the in-flight request so CANCEL_PARSE can target it.
@@ -37,14 +37,9 @@ let currentRequestId: string | null = null;
 async function ensurePdfjsInitialized() {
   if (pdfjsInitialized) return;
   pdfjsInitialized = true;
-  const pdfjs = await import('pdfjs-dist/build/pdf.mjs');
-  // Set workerSrc relative to the worker's import.meta.url.
-  // From src/workers/reportWorker.ts, ../node_modules/pdfjs-dist/pdf.worker.mjs
-  // resolves to the project-level node_modules, which Vite copies to dist.
-  pdfjs.PDFJS.workerSrc = new URL(
-    '../node_modules/pdfjs-dist/pdf.worker.mjs',
-    import.meta.url
-  ).href;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pdfjs: any = await import('pdfjs-dist');
+  pdfjs.PDFJS.workerSrc = getPdfjsWorkerUrl();
 }
 
 type TextItem = {
@@ -114,7 +109,8 @@ async function handleParsePdf(
 
   // ---- Initialise pdfjs-dist and extract pages text items ----
   await ensurePdfjsInitialized();
-  const pdfjs = await import('pdfjs-dist/build/pdf.mjs');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pdfjs: any = await import('pdfjs-dist');
   const pdf = await pdfjs.PDFJS.getDocument({ data: buffer }).promise;
   const totalPages = pdf.numPages;
 

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { analyzeMarker } from './analyzeMarker';
 import { analyzeReport } from './analyzeReport';
-import type { ConfirmedMarker } from '../../../types/report';
+import type { ConfirmedMarker } from '../../types/report';
 
 const baseMarker: ConfirmedMarker = {
   id: 'm1',
@@ -10,7 +10,7 @@ const baseMarker: ConfirmedMarker = {
   value: 14.2,
   unit: 'g/dL',
   refRange: { min: 11, max: 17, unit: 'g/dL', source: 'standard' },
-  source: 'standard',
+  source: 'sample',
   confidence: 0.9,
 };
 

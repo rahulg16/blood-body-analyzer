@@ -43,7 +43,7 @@ describe('markerDictionary lookups', () => {
   it('finds hemoglobin by canonical id', () => {
     const entry = getMarkerById('hemoglobin');
     expect(entry).toBeDefined();
-    expect(entry.aliases).toContain('hemoglobin');
+    expect(entry?.aliases).toContain('hemoglobin');
   });
 
   it('returns options for a select', () => {

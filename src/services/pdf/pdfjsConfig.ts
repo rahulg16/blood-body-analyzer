@@ -27,8 +27,8 @@ export function getPdfjsWorkerUrl(): string {
   // The reportWorker lives in src/workers/reportWorker.ts.
   // The pdfjs worker is at src/workers/pdfjsWorker.ts (we create a tiny
   // wrapper that just delegates to pdfjs-dist's built-in worker path).
-  // Using a relative URL from the worker's module context.
-  return new URL('./pdfjsWorker.ts', import.meta.url).href;
+  // Using a relative URL from this module's context.
+  return new URL('../workers/pdfjsWorker.ts', import.meta.url).href;
 }
 
 /**
