@@ -1,29 +1,32 @@
 /**
  * src/features/body-map/components/BodyCanvas.tsx
  *
- * Top-level 3D canvas: lights, OrbitControls, Suspense fallback, and a
- * WebGL failure fallback that keeps the rest of the report usable.
+ * Top-level 3D canvas: lights, OrbitControls, R3F-safe Suspense fallback,
+ * GLB preload/load wiring, and WebGL/model failure fallbacks that keep the
+ * rest of the report usable. No DOM/Mantine nodes are rendered inside <Canvas>.
  */
 
-import { Component, Suspense, useState } from 'react';
+import { Component, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Button, Text } from '@mantine/core';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { LoadingState } from '../../../components/common/LoadingState';
 import { ErrorState } from '../../../components/common/ErrorState';
+import { useBodyModel } from '../model/useBodyModel';
 import { BodyScene } from './BodyScene';
 import classes from './BodyMap.module.css';
 
 class CanvasErrorBoundary extends Component<
-  { children: React.ReactNode },
+  { children: ReactNode },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null };
 
-  static getDerivedStateFromError(_error: Error): { error: Error | null } {
-    return { error: _error };
+  static getDerivedStateFromError(error: Error): { error: Error | null } {
+    return { error };
   }
 
-  render(): React.ReactNode {
+  render(): ReactNode {
     if (this.state.error) {
       return (
         <div className={classes.webglFallback}>
@@ -40,6 +43,26 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
+/** Catches GLB load/suspense errors inside the R3F tree without rendering DOM. */
+class BodyModelLoadBoundary extends Component<
+  { onError: (message: string) => void; children: ReactNode },
+  { failed: boolean }
+> {
+  state: { failed: boolean } = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error): void {
+    this.props.onError(error.message || 'Model load failed');
+  }
+
+  render(): ReactNode {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 function supportsWebgl(): boolean {
   try {
     const canvas = document.createElement('canvas');
@@ -51,6 +74,11 @@ function supportsWebgl(): boolean {
 
 export function BodyCanvas() {
   const [webglSupported] = useState<boolean>(supportsWebgl());
+  const bodyModel = useBodyModel();
+
+  useEffect(() => {
+    bodyModel.preload();
+  }, [bodyModel.preload]);
 
   if (!webglSupported) {
     return (
@@ -66,23 +94,46 @@ export function BodyCanvas() {
   }
 
   return (
-    <div className={classes.canvasWrap}>
-      <Canvas camera={{ position: [0, 0, 5.5], fov: 45 }}>
-        <ambientLight intensity={0.5} />
-        <directionalLight position={[5, 10, 5]} intensity={0.9} />
-        <OrbitControls
-          enablePan
-          enableZoom
-          enableRotate
-          dampingFactor={0.05}
-          enableDamping
-        />
-        <Suspense fallback={<LoadingState label="Loading body map…" />}>
-          <CanvasErrorBoundary>
-            <BodyScene />
-          </CanvasErrorBoundary>
-        </Suspense>
-      </Canvas>
-    </div>
+    <CanvasErrorBoundary>
+      <div className={classes.canvasWrap}>
+        <Canvas camera={{ position: [0, 0, 5.5], fov: 45 }}>
+          <ambientLight intensity={0.5} />
+          <directionalLight position={[5, 10, 5]} intensity={0.9} />
+          <OrbitControls
+            enablePan
+            enableZoom
+            enableRotate
+            dampingFactor={0.05}
+            enableDamping
+          />
+          <Suspense fallback={null}>
+            <BodyModelLoadBoundary
+              key={bodyModel.attempt}
+              onError={bodyModel.handleLoadError}
+            >
+              {bodyModel.loaderElement}
+            </BodyModelLoadBoundary>
+            <BodyScene modelState={bodyModel.state} />
+          </Suspense>
+        </Canvas>
+
+        {bodyModel.state.status === 'loading' ? (
+          <div className={classes.modelOverlay} role="status" aria-live="polite">
+            <LoadingState label="Loading 3D body map…" />
+          </div>
+        ) : null}
+
+        {bodyModel.state.status === 'error' ? (
+          <div className={classes.modelFallbackNotice} role="status" aria-live="polite">
+            <Text size="xs" c="gray.1">
+              Simplified body map shown — detailed 3D model unavailable. Marker results remain usable.
+            </Text>
+            <Button size="xs" variant="light" color="gray" onClick={bodyModel.retry}>
+              Retry 3D model
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    </CanvasErrorBoundary>
   );
 }

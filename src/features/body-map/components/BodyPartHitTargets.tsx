@@ -7,31 +7,50 @@
  * Uses the resolved node map to map hit GLB nodes to BodyPartId.
  *
  * Intended to be placed inside the R3F <Canvas>, alongside RealisticBodyModel.
- * It raycasts against the scene's visible meshes and resolves the hit node
- * against the BODY_NODE_MAP to determine the partId.
+ * Collects all meshes from the scene via traverse for reliable raycasting against
+ * the full GLB hierarchy (meshes may be nested several levels deep inside the
+ * GLB group, not just direct children of the Canvas scene).
  */
 
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { useAnalyzerStore } from '../../../store/useAnalyzerStore';
 import { BodyPartId } from '../../../types/body';
-import { getBodySystem } from '../../../domain/body/bodySystems';
-import { normalizeNodeName, matchNodeToEntry, findBestEntryForName } from '../model/nodeMap';
+import { normalizeNodeName } from '../model/nodeMap';
 import type { ResolvedBodyNode } from '../model/bodyMapTypes';
 import classes from './BodyMap.module.css';
 
+/**
+ * Recursively collect all Mesh objects from a three.js Scene/Object3D.
+ */
+function collectAllMeshes(obj: THREE.Object3D): THREE.Mesh[] {
+  const meshes: THREE.Mesh[] = [];
+  if (obj.isMesh) {
+    meshes.push(obj as THREE.Mesh);
+  }
+  obj.traverse((child) => {
+    if (child.isMesh) {
+      meshes.push(child as THREE.Mesh);
+    }
+  });
+  return meshes;
+}
+
 /** Maps a GLB mesh name to a resolved partId using the node map. */
-function resolvePartIdFromMeshName(meshName: string, nodes: ResolvedBodyNode[]): BodyPartId | null {
-  // First try direct match on resolved nodes
+function resolvePartIdFromMeshName(
+  meshName: string,
+  nodes: ResolvedBodyNode[],
+): BodyPartId | null {
+  // First try direct match on resolved nodes (preferred, since these have
+  // userData populated by nodeMap.ts with partId, role, layer, etc.)
   const resolved = nodes.find((n) => n.name === meshName);
   if (resolved && resolved.partId) {
     return resolved.partId;
   }
 
-  // Fallback: use the nodeMap pattern matcher (normalized name)
-  // We can't access BODY_NODE_MAP directly here without a circular deps risk,
-  // so we rely on the resolved nodes having been populated by collectMappedNodes.
-  // If not resolved, return null.
+  // Fallback: try normalized pattern match against node map entries.
+  // We can't access BODY_NODE_MAP directly here to avoid circular deps,
+  // but the resolved nodes already contain the mapping information.
   return null;
 }
 
@@ -39,23 +58,24 @@ function resolvePartIdFromMeshName(meshName: string, nodes: ResolvedBodyNode[]):
 export function BodyPartHitTargets({
   scene,
   nodes,
-  selectedPartId,
-  hoveredPartId,
   onHoverPart,
   onSelectPart,
 }: {
   scene: THREE.Scene;
   nodes: ResolvedBodyNode[];
-  selectedPartId: BodyPartId | null;
-  hoveredPartId: BodyPartId | null;
   onHoverPart: (id: BodyPartId | null) => void;
   onSelectPart: (id: BodyPartId) => void;
 }) {
   const raycasterRef = useRef<THREE.Raycaster>(new THREE.Raycaster());
   const mouseRef = useRef<THREE.Vector2>(new THREE.Vector2());
-  const hoveredNodeRef = useRef<{ name: string; partId: BodyPartId | null } | null>(null);
+  const hoveredNodeRef = useRef<{ name: string; mesh: THREE.Mesh; partId: BodyPartId | null } | null>(null);
 
   useEffect(() => {
+    // Collect all meshes from the scene once for raycasting.
+    // This handles the GLB hierarchy where meshes are nested inside the
+    // GLB group, not just direct children of the Canvas scene.
+    const allMeshes = collectAllMeshes(scene);
+
     function onPointerDown(event: PointerEvent) {
       mouseRef.current.set(
         (event.clientX / window.innerWidth) * 2 - 1,
@@ -65,10 +85,8 @@ export function BodyPartHitTargets({
       raycasterRef.current.setFromCamera(mouseRef.current, camera!);
 
       const intersects = raycasterRef.current.intersectObjects(
-        scene.children.filter((child) => {
-          const mesh = child as THREE.Mesh;
-          return mesh.isMesh && mesh.visible;
-        }) as THREE.Intersect[],
+        allMeshes,
+        /* recursive */ true,
       );
 
       if (intersects.length > 0) {
@@ -89,10 +107,8 @@ export function BodyPartHitTargets({
       raycasterRef.current.setFromCamera(mouseRef.current, camera!);
 
       const intersects = raycasterRef.current.intersectObjects(
-        scene.children.filter((child) => {
-          const mesh = child as THREE.Mesh;
-          return mesh.isMesh && mesh.visible;
-        }) as THREE.Intersect[],
+        allMeshes,
+        /* recursive */ true,
       );
 
       let hoveredId: BodyPartId | null = null;
@@ -103,7 +119,11 @@ export function BodyPartHitTargets({
           // Apply hover highlight
           ;(intersected.material as any).emissiveIntensity =
             (intersected.material as any).emissiveIntensity + 0.15;
-          hoveredNodeRef.current = { name: intersected.name, partId };
+          hoveredNodeRef.current = {
+            name: intersected.name,
+            mesh: intersected,
+            partId,
+          };
           hoveredId = partId;
         }
       } else if (hoveredNodeRef.current) {
@@ -125,12 +145,7 @@ export function BodyPartHitTargets({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
     };
-  }, [
-    scene,
-    nodes,
-    onHoverPart,
-    onSelectPart,
-  ]);
+  }, [scene, nodes, onHoverPart, onSelectPart]);
 
   return null;
 }

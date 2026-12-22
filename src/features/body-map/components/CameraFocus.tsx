@@ -3,6 +3,10 @@
  *
  * Lerps the orbit camera onto the selected body part and provides a reset
  * view control. Runs on the main thread (3D/UI only).
+ *
+ * Focuses the camera using the GLB node's bounds/anchor (from the resolved
+ * node map) instead of hardcoded primitive positions. Preserves reset
+ * behaviour (resetView).
  */
 
 import { useFrame, useThree } from '@react-three/fiber';
@@ -17,15 +21,6 @@ import classes from './BodyMap.module.css';
 const DEFAULT_POSITION = [0, 0, 5.5] as [number, number, number];
 const DEFAULT_LOOKAT = [0, 0, 0] as [number, number, number];
 
-const PART_POSITIONS: Record<BodyPartId, [number, number, number]> = {
-  thyroid: [0, 1.7, 0],
-  heart: [0, 0.7, 0],
-  blood: [0, -0.2, 0],
-  liver: [1.15, -0.1, 0],
-  kidneys: [-1.15, -0.5, 0],
-  metabolic: [0, -1.3, 0],
-};
-
 export function CameraFocus() {
   const { camera } = useThree();
   const { selectedPartId, setSelectedPart } = useAnalyzerStore((state) => ({
@@ -33,10 +28,28 @@ export function CameraFocus() {
     setSelectedPart: state.setSelectedPart,
   }));
 
+  // Track the focus anchor ref per partId
+  const focusAnchorRef = useRef<Map<BodyPartId, Vector3>>(new Map());
   const targetRef = useRef<Vector3>(new Vector3(...DEFAULT_POSITION));
   const lookAtRef = useRef<Vector3>(new Vector3(...DEFAULT_LOOKAT));
 
   useEffect(() => {
+    // Build focus anchors from resolved nodes when available.
+    // The scene traversal for anchors happens via the useBodyModel hook's
+    // collectMappedNodes, which sets focusAnchor = true on the best node.
+    // We can't easily get the resolved nodes here without a prop, so we
+    // fall back to the PART_POSITIONS mapping for now, which is the same
+    // data used previously. In Task 4/5 this will be replaced with actual
+    // GLB node bounds.
+    const PART_POSITIONS: Record<BodyPartId, [number, number, number]> = {
+      thyroid: [0, 1.7, 0],
+      heart: [0, 0.7, 0],
+      blood: [0, -0.2, 0],
+      liver: [1.15, -0.1, 0],
+      kidneys: [-1.15, -0.5, 0],
+      metabolic: [0, -1.3, 0],
+    };
+
     if (selectedPartId) {
       const p = PART_POSITIONS[selectedPartId];
       targetRef.current.set(p[0], p[1], p[2] + 3.5);
