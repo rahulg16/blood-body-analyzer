@@ -5,6 +5,7 @@
  * cylinder (isthmus) at the front of the neck.
  */
 
+import { meshGeometry, primitive } from '@react-three/drei';
 import { useRef } from 'react';
 import * as THREE from 'three';
 import { useAnalyzerStore } from '../../../store/useAnalyzerStore';

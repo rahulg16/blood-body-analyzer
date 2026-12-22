@@ -5,6 +5,7 @@
  * a cylinder (pylorus outlet). Positioned upper-left abdomen.
  */
 
+import { meshGeometry, primitive } from '@react-three/drei';
 import { useRef } from 'react';
 import * as THREE from 'three';
 import { useAnalyzerStore } from '../../../store/useAnalyzerStore';

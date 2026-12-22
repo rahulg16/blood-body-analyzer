@@ -13,6 +13,7 @@
  */
 
 import { type ReactNode } from 'react';
+import { DEFAULT_BODY_LAYER_STATE, DEFAULT_BODY_LAYER_OPACITY } from '../model/bodyMapTypes';
 import { BodyModelLoadState } from '../model/bodyMapTypes';
 import { RealisticBodyModel } from './RealisticBodyModel';
 import { BodyPartPanel } from './BodyPartPanel';
@@ -20,8 +21,6 @@ import { CameraFocus } from './CameraFocus';
 import { BodyLegend } from './BodyLegend';
 import { getAllBodySystems } from '../../../domain/body/bodySystems';
 import type { SystemAnalysis } from '../../../types/analysis';
-import type { BodyModelLoadState } from '../model/bodyMapTypes';
-import { DEFAULT_BODY_LAYER_STATE, DEFAULT_BODY_LAYER_OPACITY } from '../model/bodyMapTypes';
 
 /** Props forwarded to the compatible BodyModel component. */
 interface BodyCompatWrapperProps {

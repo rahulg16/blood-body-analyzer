@@ -12,6 +12,7 @@
  */
 
 import { useFrame } from '@react-three/fiber';
+import { meshGeometry, primitive } from '@react-three/drei';
 import { useRef, useEffect } from 'react';
 import * as THREE from 'three';
 import type { Mesh } from 'three';

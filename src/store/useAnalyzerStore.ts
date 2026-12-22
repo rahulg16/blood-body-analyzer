@@ -7,7 +7,6 @@ import {
   createStorageWorkerClient,
   type StorageWorkerClient,
 } from '../services/workerClient';
-import { extractPdfFile } from '../services/pdf/extractPdfMain';
 
 
 export type AppStep = 'profile' | 'upload' | 'review' | 'results';
@@ -178,7 +177,7 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
   setStep: (step) => set({ step }),
 
   startPdfImport: async (file) => {
-    // ---- Main-thread validation before extraction ----
+    // ---- Main-thread validation before backend submission ----
     const lowerName = file.name.toLowerCase();
     if (!lowerName.endsWith('.pdf')) {
       set({ importStatus: 'error' });
@@ -192,21 +191,27 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
     set({ importStatus: 'parsing', parseProgress: null, parsedReport: null, importError: null });
 
     try {
-      const result = await extractPdfFile(file, {
-        onProgress: (page, totalPages, stage) => {
-          set({
-            parseProgress: { page, totalPages, stage },
-          });
-        },
-        onWarning: () => {
-          // Surface warnings but don't fail the import
-          set({ importStatus: 'parsing' }); // keep parsing state
-        },
+      // Use backend PDF parsing - sends FormData to Express server
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const res = await fetch('http://localhost:4000/api/parse-pdf', {
+        method: 'POST',
+        body: formData,
+        credentials: 'include',
       });
 
-      if (result.ok) {
+      if (!res.ok) {
+        const errData = await res.json();
+        throw new Error(errData.error || 'Backend parsing failed');
+      }
+
+      const result = await res.json();
+
+      if (result.ok && result.report) {
+        // Success - finalize in store
+        await startPdfImport.finalizeBackend(result.report);
         set({
-          parsedReport: result.report,
           importStatus: 'success',
           parseProgress: null,
           step: 'review',
@@ -216,11 +221,11 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
         set({
           importStatus: 'error',
           parseProgress: null,
-          importError: result.error,
+          importError: result.error || 'Backend parsing failed',
         });
       }
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
+      const errorMsg = err instanceof Error ? err.message : 'Backend parsing failed';
       set({
         importStatus: 'error',
         parseProgress: null,
@@ -233,8 +238,7 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
     set({ importStatus: 'parsing', parseProgress: null, parsedReport: null, importError: null });
 
     try {
-      const { createSampleParsedReport } = await import('../data/sampleReport');
-      const report = createSampleParsedReport();
+      const report = (await import('../data/sampleReport')).createSampleParsedReport();
       set({
         parsedReport: report,
         importStatus: 'success',
@@ -255,32 +259,47 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
     set({ importStatus: 'idle', parseProgress: null, parsedReport: null, importError: null });
   },
 
+  /** Finalize PDF parsing result from backend source. */
+  finalizeBackend: (report) => {
+    set({
+      parsedReport: report,
+      importStatus: 'success',
+      parseProgress: null,
+      step: 'review',
+      importError: null,
+    });
+  },
+
   /** Clear an import error so the user can drop a new file or retry. */
   clearImportError: () => set({ importStatus: 'idle', importError: null }),
 
   confirmReviewedMarkers: async (markers) => {
     // Stash the confirmed markers and mark analysis as in flight.
     // Reset save linkage so each newly generated analysis is auto-saved once.
-    set({
-      confirmedMarkers: markers,
-      analysisStatus: 'analyzing',
-      analysisError: null,
-      saveStatus: 'idle',
-      activeReportId: null,
-      lastSavedReportId: null,
-    });
-
+    // Batch all state updates into a single set() to prevent
+    // "Maximum update depth exceeded" from nested re-renders.
     try {
       const { analyzeReport } = await import('../domain/analysis/analyzeReport');
       const analysis = analyzeReport(markers, get().profile ?? null);
+      // Single set() with all needed fields – one render cycle only.
       set({
+        confirmedMarkers: markers,
         analysis,
         analysisStatus: 'success',
         step: 'results',
+        saveStatus: 'idle',
+        activeReportId: null,
+        lastSavedReportId: null,
+        analysisError: null,
       });
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      set({ analysisStatus: 'error', analysisError: errorMsg });
+      set({
+        analysisStatus: 'error',
+        analysisError: errorMsg,
+        confirmedMarkers: [],
+        step: 'review',
+      });
     }
   },
 

@@ -14,7 +14,8 @@
     "e2e": "playwright test",
     "e2e:ui": "playwright test --ui",
     "e2e:chromium": "playwright test --project=chromium",
-    "e2e:mobile": "playwright test --project=mobile"
+    "e2e:mobile": "playwright test --project=mobile",
+    "dev:all": "vite & node server/index.js"
   },
   "dependencies": {
     "@mantine/core": "^7.17.0",
@@ -31,7 +32,7 @@
     "idb": "^8.0.2",
     "lucide-react": "^0.511.0",
     "mantine-form-zod-resolver": "^1.1.0",
-    "pdfjs-dist": "^4.10.38",
+    "pdfjs-dist": "6.5.438",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.174.0",
