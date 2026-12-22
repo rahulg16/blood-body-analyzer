@@ -6,43 +6,141 @@
  * Consumes store state/actions directly.
  */
 
+import { useEffect, useState } from 'react';
 import { useModals } from '@mantine/modals';
 import { Button, Group, Stack, Text } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { Delete, History, RefreshCw } from 'lucide-react';
 import { useAnalyzerStore } from '../../../store/useAnalyzerStore';
 import { EmptyState } from '../../../components/common/EmptyState';
+import { ErrorState } from '../../../components/common/ErrorState';
+import { LoadingState } from '../../../components/common/LoadingState';
 import { ReportHistoryItem } from './ReportHistoryItem';
 
 export function SavedReportsList({ onClose }: { onClose?: () => void }) {
   const history = useAnalyzerStore((state) => state.history);
+  const activeReportId = useAnalyzerStore((state) => state.activeReportId);
   const openSavedAnalysis = useAnalyzerStore((state) => state.openSavedAnalysis);
   const deleteSavedAnalysis = useAnalyzerStore((state) => state.deleteSavedAnalysis);
   const clearHistory = useAnalyzerStore((state) => state.clearHistory);
+  const loadHistory = useAnalyzerStore((state) => state.loadHistory);
+  const resetFlow = useAnalyzerStore((state) => state.resetFlow);
   const isMobile = useMediaQuery('(max-width: 767px)') ?? false;
 
   const modal = useModals();
+  const [busyAction, setBusyAction] = useState<'refresh' | 'clear' | string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [initialLoadDone, setInitialLoadDone] = useState(false);
 
-  const handleClearData = async () => {
-    modal.closeAll();
+  const handleRefresh = async () => {
+    setActionError(null);
+    setBusyAction('refresh');
     try {
-      await clearHistory();
-      if (onClose) onClose();
-    } catch {
-      // Storage errors surface via notifications elsewhere; UI stays consistent.
+      await loadHistory();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not load saved reports.';
+      setActionError(message);
+    } finally {
+      setBusyAction(null);
     }
   };
 
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      setBusyAction('refresh');
+      setActionError(null);
+      try {
+        await loadHistory();
+      } catch (err) {
+        if (!mounted) return;
+        const message = err instanceof Error ? err.message : 'Could not load saved reports.';
+        setActionError(message);
+      } finally {
+        if (mounted) {
+          setBusyAction(null);
+          setInitialLoadDone(true);
+        }
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [loadHistory]);
+
+  const handleOpen = async (id: string) => {
+    setActionError(null);
+    setBusyAction(`open:${id}`);
+    try {
+      await openSavedAnalysis(id);
+      onClose?.();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not open this saved report.';
+      setActionError(message);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setActionError(null);
+    setBusyAction(`delete:${id}`);
+    try {
+      const deletingActive = activeReportId === id;
+      await deleteSavedAnalysis(id);
+      if (deletingActive) {
+        // Avoid leaving the dashboard showing a report that no longer exists in storage.
+        resetFlow();
+        onClose?.();
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not delete this saved report.';
+      setActionError(message);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClearData = async () => {
+    modal.closeAll();
+    setActionError(null);
+    setBusyAction('clear');
+    try {
+      await clearHistory();
+      resetFlow();
+      onClose?.();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not clear saved reports.';
+      setActionError(message);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  if (!initialLoadDone && history.length === 0) {
+    return <LoadingState label="Loading saved reports…" />;
+  }
+
   if (history.length === 0) {
     return (
-      <EmptyState
-        icon={<History size={48} />}
-        title="No saved reports yet"
-        description=
-          "Your analysed reports will appear here after you confirm & analyse a blood report. All data stays on this device — raw PDFs are never saved."
-        actionLabel={onClose ? 'Close' : undefined}
-        onAction={onClose}
-      />
+      <Stack gap="md">
+        {actionError ? (
+          <ErrorState
+            title="Could not load saved reports"
+            message={actionError}
+            retryLabel="Try again"
+            onRetry={() => void handleRefresh()}
+          />
+        ) : (
+          <EmptyState
+            icon={<History size={48} />}
+            title="No saved reports yet"
+            description="Your analysed reports will appear here after you confirm & analyse a blood report. All data stays on this device — raw PDFs are never saved."
+            actionLabel={onClose ? 'Close' : undefined}
+            onAction={onClose}
+          />
+        )}
+      </Stack>
     );
   }
 
@@ -55,9 +153,9 @@ export function SavedReportsList({ onClose }: { onClose?: () => void }) {
             variant="outline"
             size="xs"
             leftSection={<RefreshCw size={14} />}
-            onClick={() => {
-              // History is reloaded from store via loadHistory when needed.
-            }}
+            onClick={() => void handleRefresh()}
+            loading={busyAction === 'refresh'}
+            disabled={busyAction !== null}
           >
             Refresh
           </Button>
@@ -66,6 +164,8 @@ export function SavedReportsList({ onClose }: { onClose?: () => void }) {
             color="red"
             size="xs"
             leftSection={<Delete size={14} />}
+            loading={busyAction === 'clear'}
+            disabled={busyAction !== null}
             onClick={() => {
               modal.openModal({
                 title: 'Clear my data',
@@ -87,7 +187,7 @@ export function SavedReportsList({ onClose }: { onClose?: () => void }) {
                         variant="filled"
                         color="red"
                         size="xs"
-                        onClick={handleClearData}
+                        onClick={() => void handleClearData()}
                       >
                         Clear all
                       </Button>
@@ -102,6 +202,15 @@ export function SavedReportsList({ onClose }: { onClose?: () => void }) {
         </Group>
       </Group>
 
+      {actionError ? (
+        <ErrorState
+          title="History action failed"
+          message={actionError}
+          retryLabel="Reload saved reports"
+          onRetry={() => void handleRefresh()}
+        />
+      ) : null}
+
       {isMobile ? (
         // Mobile: stacked full-width cards
         <Stack gap="sm">
@@ -109,8 +218,16 @@ export function SavedReportsList({ onClose }: { onClose?: () => void }) {
             <ReportHistoryItem
               key={record.id}
               record={record}
-              onOpen={openSavedAnalysis}
-              onDelete={deleteSavedAnalysis}
+              onOpen={handleOpen}
+              onDelete={handleDelete}
+              busy={busyAction !== null}
+              busyAction={
+                busyAction === `open:${record.id}`
+                  ? 'open'
+                  : busyAction === `delete:${record.id}`
+                    ? 'delete'
+                    : null
+              }
             />
           ))}
         </Stack>
@@ -121,8 +238,16 @@ export function SavedReportsList({ onClose }: { onClose?: () => void }) {
             <ReportHistoryItem
               key={record.id}
               record={record}
-              onOpen={openSavedAnalysis}
-              onDelete={deleteSavedAnalysis}
+              onOpen={handleOpen}
+              onDelete={handleDelete}
+              busy={busyAction !== null}
+              busyAction={
+                busyAction === `open:${record.id}`
+                  ? 'open'
+                  : busyAction === `delete:${record.id}`
+                    ? 'delete'
+                    : null
+              }
             />
           ))}
         </Group>
