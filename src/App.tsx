@@ -78,7 +78,13 @@ function StepContent() {
   // Load saved history on app start (non-blocking — failures don't block the UI).
   useEffect(() => {
     void loadHistory().catch(() => {
-      // Storage unavailable — history stays empty, UI still works.
+      showNotification({
+        title: 'Saved history unavailable',
+        message:
+          'Could not load saved reports on this device. You can still analyze a report now.',
+        color: 'yellow',
+        autoClose: 5000,
+      });
     });
   }, [loadHistory]);
 

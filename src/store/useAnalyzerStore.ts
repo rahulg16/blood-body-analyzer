@@ -260,7 +260,15 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
 
   confirmReviewedMarkers: async (markers) => {
     // Stash the confirmed markers and mark analysis as in flight.
-    set({ confirmedMarkers: markers, analysisStatus: 'analyzing', analysisError: null });
+    // Reset save linkage so each newly generated analysis is auto-saved once.
+    set({
+      confirmedMarkers: markers,
+      analysisStatus: 'analyzing',
+      analysisError: null,
+      saveStatus: 'idle',
+      activeReportId: null,
+      lastSavedReportId: null,
+    });
 
     try {
       const { analyzeReport } = await import('../domain/analysis/analyzeReport');
@@ -281,134 +289,149 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
   },
 
   loadHistory: async () => {
-    const client = getStorageClient();
-    const requestId = client.send({ type: 'LOAD_HISTORY' });
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const unsubscribe = client.onRequest(requestId, (message) => {
-        if (settled) return;
-        if (message.type === 'LOAD_HISTORY_SUCCESS') {
-          settled = true;
-          unsubscribe();
-          set({ history: message.records ?? [] });
-          resolve();
-        } else if (message.type === 'STORAGE_ERROR') {
-          settled = true;
-          unsubscribe();
-          set({ history: [] });
-          reject(new Error(message.error));
-        }
-      });
-      client.onError((info) => {
-        if (info.requestIds.includes(requestId) && !settled) {
-          settled = true;
-          unsubscribe();
-          set({ history: [] });
-          reject(new Error(info.message));
-        }
+    await enqueueStorageOp(async () => {
+      const client = getStorageClient();
+      const requestId = client.send({ type: 'LOAD_HISTORY' });
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const unsubscribe = client.onRequest(requestId, (message) => {
+          if (settled) return;
+          if (message.type === 'LOAD_HISTORY_SUCCESS') {
+            settled = true;
+            unsubscribe();
+            set({ history: message.records ?? [] });
+            resolve();
+          } else if (message.type === 'STORAGE_ERROR') {
+            settled = true;
+            unsubscribe();
+            set({ history: [] });
+            reject(new Error(message.error));
+          }
+        });
+        client.onError((info) => {
+          if (info.requestIds.includes(requestId) && !settled) {
+            settled = true;
+            unsubscribe();
+            set({ history: [] });
+            reject(new Error(info.message));
+          }
+        });
       });
     });
   },
 
   openSavedAnalysis: async (id) => {
-    const client = getStorageClient();
-    const requestId = client.send({ type: 'LOAD_ANALYSIS', id });
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const unsubscribe = client.onRequest(requestId, (message) => {
-        if (settled) return;
-        if (message.type === 'LOAD_ANALYSIS_SUCCESS') {
-          settled = true;
-          unsubscribe();
-          if (message.record) {
-            set({
-              profile: message.record.profile,
-              confirmedMarkers: message.record.markers,
-              analysis: message.record.analysis,
-              activeReportId: id,
-              lastSavedReportId: id,
-              step: 'results',
-              analysisStatus: 'success',
-              analysisError: null,
-            });
+    await enqueueStorageOp(async () => {
+      const client = getStorageClient();
+      const requestId = client.send({ type: 'LOAD_ANALYSIS', id });
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const unsubscribe = client.onRequest(requestId, (message) => {
+          if (settled) return;
+          if (message.type === 'LOAD_ANALYSIS_SUCCESS') {
+            settled = true;
+            unsubscribe();
+            if (message.record) {
+              set({
+                profile: message.record.profile,
+                confirmedMarkers: message.record.markers,
+                analysis: message.record.analysis,
+                activeReportId: id,
+                lastSavedReportId: id,
+                step: 'results',
+                analysisStatus: 'success',
+                analysisError: null,
+                // Prevent auto-save from duplicating an already-saved record.
+                saveStatus: 'saved',
+              });
+            }
+            resolve();
+          } else if (message.type === 'STORAGE_ERROR') {
+            settled = true;
+            unsubscribe();
+            reject(new Error(message.error));
           }
-          resolve();
-        } else if (message.type === 'STORAGE_ERROR') {
-          settled = true;
-          unsubscribe();
-          reject(new Error(message.error));
-        }
-      });
-      client.onError((info) => {
-        if (info.requestIds.includes(requestId) && !settled) {
-          settled = true;
-          unsubscribe();
-          reject(new Error(info.message));
-        }
+        });
+        client.onError((info) => {
+          if (info.requestIds.includes(requestId) && !settled) {
+            settled = true;
+            unsubscribe();
+            reject(new Error(info.message));
+          }
+        });
       });
     });
   },
 
   deleteSavedAnalysis: async (id) => {
-    const client = getStorageClient();
-    const requestId = client.send({ type: 'DELETE_ANALYSIS', id });
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const unsubscribe = client.onRequest(requestId, (message) => {
-        if (settled) return;
-        if (message.type === 'DELETE_ANALYSIS_SUCCESS') {
-          settled = true;
-          unsubscribe();
-          set((state) => ({
-            history: state.history.filter((h) => h.id !== id),
-            activeReportId:
-              state.activeReportId === id ? null : state.activeReportId,
-            lastSavedReportId:
-              state.lastSavedReportId === id
-                ? null
-                : state.lastSavedReportId,
-          }));
-          resolve();
-        } else if (message.type === 'STORAGE_ERROR') {
-          settled = true;
-          unsubscribe();
-          reject(new Error(message.error));
-        }
-      });
-      client.onError((info) => {
-        if (info.requestIds.includes(requestId) && !settled) {
-          settled = true;
-          unsubscribe();
-          reject(new Error(info.message));
-        }
+    await enqueueStorageOp(async () => {
+      const client = getStorageClient();
+      const requestId = client.send({ type: 'DELETE_ANALYSIS', id });
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const unsubscribe = client.onRequest(requestId, (message) => {
+          if (settled) return;
+          if (message.type === 'DELETE_ANALYSIS_SUCCESS') {
+            settled = true;
+            unsubscribe();
+            set((state) => ({
+              history: state.history.filter((h) => h.id !== id),
+              activeReportId:
+                state.activeReportId === id ? null : state.activeReportId,
+              lastSavedReportId:
+                state.lastSavedReportId === id
+                  ? null
+                  : state.lastSavedReportId,
+            }));
+            resolve();
+          } else if (message.type === 'STORAGE_ERROR') {
+            settled = true;
+            unsubscribe();
+            reject(new Error(message.error));
+          }
+        });
+        client.onError((info) => {
+          if (info.requestIds.includes(requestId) && !settled) {
+            settled = true;
+            unsubscribe();
+            reject(new Error(info.message));
+          }
+        });
       });
     });
   },
 
   clearHistory: async () => {
-    const client = getStorageClient();
-    const requestId = client.send({ type: 'CLEAR_DATA' });
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const unsubscribe = client.onRequest(requestId, (message) => {
-        if (settled) return;
-        if (message.type === 'CLEAR_DATA_SUCCESS') {
-          settled = true;
-          unsubscribe();
-          set({ history: [], activeReportId: null, lastSavedReportId: null });
-          resolve();
-        } else if (message.type === 'STORAGE_ERROR') {
-          settled = true;
-          unsubscribe();
-          reject(new Error(message.error));
-        }
-      });
-      client.onError((info) => {
-        if (info.requestIds.includes(requestId) && !settled) {
-          settled = true;
-          unsubscribe();
-          reject(new Error(info.message));
-        }
+    await enqueueStorageOp(async () => {
+      const client = getStorageClient();
+      const requestId = client.send({ type: 'CLEAR_DATA' });
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const unsubscribe = client.onRequest(requestId, (message) => {
+          if (settled) return;
+          if (message.type === 'CLEAR_DATA_SUCCESS') {
+            settled = true;
+            unsubscribe();
+            set({
+              history: [],
+              activeReportId: null,
+              lastSavedReportId: null,
+              saveStatus: 'idle',
+            });
+            resolve();
+          } else if (message.type === 'STORAGE_ERROR') {
+            settled = true;
+            unsubscribe();
+            reject(new Error(message.error));
+          }
+        });
+        client.onError((info) => {
+          if (info.requestIds.includes(requestId) && !settled) {
+            settled = true;
+            unsubscribe();
+            reject(new Error(info.message));
+          }
+        });
       });
     });
   },
@@ -422,14 +445,17 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
       parsedReport,
       activeReportId,
       lastSavedReportId,
+      saveStatus,
     } = get();
     if (!analysis) return;
 
-    // Don't re-save the same analysis twice.
+    // Don't re-save the same analysis twice, and don't start a second save
+    // while one is already in flight.
+    if (saveStatus === 'saving') return;
     if (
       activeReportId &&
       lastSavedReportId === activeReportId &&
-      get().saveStatus !== 'error'
+      saveStatus !== 'error'
     ) {
       return;
     }
@@ -462,17 +488,18 @@ export const useAnalyzerStore = create<AnalyzerStore>((set, get) => ({
           if (message.type === 'SAVE_ANALYSIS_SUCCESS') {
             settled = true;
             unsubscribe();
-            set((state) => ({
-              saveStatus: 'saved',
-              lastSavedReportId: message.id,
-              activeReportId: message.id,
-              history: state.history.some((h) => h.id === message.id)
-                ? state.history
-                : [
-                    ...state.history,
-                    { ...record, id: message.id },
-                  ],
-            }));
+            const savedRecord = { ...record, id: message.id };
+            set((state) => {
+              const exists = state.history.some((h) => h.id === message.id);
+              return {
+                saveStatus: 'saved',
+                lastSavedReportId: message.id,
+                activeReportId: message.id,
+                history: exists
+                  ? state.history.map((h) => (h.id === message.id ? savedRecord : h))
+                  : [savedRecord, ...state.history],
+              };
+            });
             resolve();
           } else if (message.type === 'STORAGE_ERROR') {
             settled = true;

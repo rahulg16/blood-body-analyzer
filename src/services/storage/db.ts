@@ -24,7 +24,9 @@ export const openAnalysisDB = () =>
   });
 
 /**
- * Save a SavedAnalysis record to IndexedDB.
+ * Save (upsert) a SavedAnalysis record to IndexedDB.
+ * Uses `put` so retrying the same record ID updates/replaces it instead of
+ * failing with a ConstraintError.
  * Returns the record id.
  */
 export async function saveAnalysisDB(
@@ -41,7 +43,7 @@ export async function saveAnalysisDB(
     createdAt: record.createdAt || now,
     updatedAt: now,
   };
-  await store.add(payload);
+  await store.put(payload);
   await tx.done;
   return payload.id;
 }
